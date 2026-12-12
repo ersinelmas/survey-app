@@ -12,6 +12,8 @@ public class SurveyResponse
 
     public string? RespondentToken { get; set; }
 
+    public Guid SubmissionId { get; set; }
+
     public Guid QuestionId { get; set; }
     public Question Question { get; set; } = null!;
 

@@ -40,7 +40,7 @@ function Dashboard() {
 
     return (
         <Layout>
-            <Typography variant="h5" sx={{ mb: 1 }}>
+            <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
                 Panel
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>

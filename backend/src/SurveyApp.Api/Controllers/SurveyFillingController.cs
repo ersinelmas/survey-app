@@ -1,6 +1,6 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SurveyApp.Api.Extensions;
 using SurveyApp.Application.DTOs.SurveyFilling;
 using SurveyApp.Application.Services;
 
@@ -18,33 +18,24 @@ public class SurveyFillingController : ControllerBase
         _service = service;
     }
 
-    private Guid GetCurrentUserId()
-    {
-        var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return Guid.Parse(idClaim!);
-    }
-
     [HttpGet]
     public async Task<IActionResult> GetMyActiveSurveys()
     {
-        var userId = GetCurrentUserId();
-        var surveys = await _service.GetMyActiveSurveysAsync(userId);
+        var surveys = await _service.GetMyActiveSurveysAsync(User.GetUserId());
         return Ok(surveys);
     }
 
     [HttpGet("{surveyId}")]
     public async Task<IActionResult> GetSurveyToFill(Guid surveyId)
     {
-        var userId = GetCurrentUserId();
-        var survey = await _service.GetSurveyToFillAsync(userId, surveyId);
+        var survey = await _service.GetSurveyToFillAsync(User.GetUserId(), surveyId);
         return Ok(survey);
     }
 
     [HttpPost("{surveyId}/submit")]
     public async Task<IActionResult> Submit(Guid surveyId, SubmitSurveyRequest request)
     {
-        var userId = GetCurrentUserId();
-        await _service.SubmitAsync(userId, surveyId, request);
+        await _service.SubmitAsync(User.GetUserId(), surveyId, request);
         return Ok(new { message = "Anket başarıyla gönderildi." });
     }
 }

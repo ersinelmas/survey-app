@@ -11,16 +11,17 @@ public class AnswerTemplateRepository : GenericRepository<AnswerTemplate>, IAnsw
     {
     }
 
-    public new async Task<List<AnswerTemplate>> GetAllAsync()
+    public override async Task<List<AnswerTemplate>> GetAllAsync()
     {
         return await _context.AnswerTemplates
+            .AsNoTracking()
             .Include(t => t.Options)
             .ToListAsync();
     }
 
-    public new async Task<(List<AnswerTemplate> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
+    public override async Task<(List<AnswerTemplate> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
     {
-        var query = _context.AnswerTemplates.Include(t => t.Options);
+        var query = _context.AnswerTemplates.AsNoTracking().Include(t => t.Options);
         var totalCount = await query.CountAsync();
         var items = await query
             .OrderByDescending(t => t.CreatedAt).ThenBy(t => t.Id)
@@ -30,7 +31,7 @@ public class AnswerTemplateRepository : GenericRepository<AnswerTemplate>, IAnsw
         return (items, totalCount);
     }
 
-    public new async Task<AnswerTemplate?> GetByIdAsync(Guid id)
+    public override async Task<AnswerTemplate?> GetByIdAsync(Guid id)
     {
         return await _context.AnswerTemplates
             .Include(t => t.Options)
@@ -47,17 +48,33 @@ public class AnswerTemplateRepository : GenericRepository<AnswerTemplate>, IAnsw
         return await _context.Questions.AnyAsync(q => q.AnswerTemplateId == templateId);
     }
 
+    public async Task<bool> IsUsedInOtherUsersOrDefaultQuestionAsync(Guid templateId, Guid ownerId)
+    {
+        return await _context.Questions
+            .AnyAsync(q => q.AnswerTemplateId == templateId && (q.OwnerId == null || q.OwnerId != ownerId));
+    }
+
     public async Task<List<AnswerTemplate>> GetAllForUserAsync(Guid userId)
     {
         return await _context.AnswerTemplates
+            .AsNoTracking()
             .Include(t => t.Options)
             .Where(t => t.OwnerId == null || t.OwnerId == userId)
+            .ToListAsync();
+    }
+
+    public async Task<List<AnswerTemplate>> GetOwnedByUserAsync(Guid userId)
+    {
+        return await _context.AnswerTemplates
+            .Include(t => t.Options)
+            .Where(t => t.OwnerId == userId)
             .ToListAsync();
     }
 
     public async Task<(List<AnswerTemplate> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize)
     {
         var query = _context.AnswerTemplates
+            .AsNoTracking()
             .Include(t => t.Options)
             .Where(t => t.OwnerId == null || t.OwnerId == userId);
 

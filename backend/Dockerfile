@@ -9,10 +9,11 @@ COPY src/SurveyApp.Api/SurveyApp.Api.csproj src/SurveyApp.Api/
 RUN dotnet restore src/SurveyApp.Api/SurveyApp.Api.csproj
 
 COPY src/ src/
-RUN dotnet publish src/SurveyApp.Api/SurveyApp.Api.csproj -c Release -o /app/publish --no-restore
+RUN dotnet publish src/SurveyApp.Api/SurveyApp.Api.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
+RUN mkdir -p /var/dataprotection-keys && chown -R $APP_UID:$APP_UID /var/dataprotection-keys
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
 
 USER $APP_UID

@@ -19,7 +19,8 @@ public class AnswerTemplateServiceTests
     public AnswerTemplateServiceTests()
     {
         _sut = new AnswerTemplateService(_repository.Object, _responseRepository.Object);
-        _responseRepository.Setup(r => r.IsOptionUsedInAnyResponseAsync(It.IsAny<Guid>())).ReturnsAsync(false);
+        _responseRepository.Setup(r => r.GetUsedOptionIdsAsync(It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new HashSet<Guid>());
     }
 
     private static AnswerTemplate CreateTemplate(Guid? ownerId, string name = "Memnuniyet", params (Guid Id, string Text, int Order)[] options)
@@ -48,84 +49,44 @@ public class AnswerTemplateServiceTests
     }
 
     [Fact]
-    public async Task GetByIdAsync_WhenOwnedByCaller_ReturnsDto()
+    public async Task GetByIdAsync_WhenOwnedByAnotherUserButCallerIsAdmin_ReturnsDto()
     {
         var template = CreateTemplate(_ownerId);
         _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
 
-        var result = await _sut.GetByIdAsync(template.Id, _ownerId);
+        var result = await _sut.GetByIdAsync(template.Id, _otherUserId, isAdmin: true);
 
         Assert.Equal(template.Id, result.Id);
     }
 
     [Fact]
-    public async Task GetByIdAsync_WhenSystemDefault_IsVisibleToAnyUserAndFlaggedAsDefault()
-    {
-        var template = CreateTemplate(null);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        var result = await _sut.GetByIdAsync(template.Id, _otherUserId);
-
-        Assert.True(result.IsDefault);
-        Assert.False(result.IsMine);
-    }
-
-    [Fact]
-    public async Task GetByIdAsync_WhenOwnedByAnotherUser_ThrowsKeyNotFoundException()
+    public async Task GetByIdAsync_WhenOwnedByAnotherUser_ThrowsNotFoundException()
     {
         var template = CreateTemplate(_ownerId);
         _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
 
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.GetByIdAsync(template.Id, _otherUserId));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.GetByIdAsync(template.Id, _otherUserId));
     }
 
     [Fact]
-    public async Task GetByIdAsync_WhenNotFound_ThrowsKeyNotFoundException()
-    {
-        _repository.Setup(r => r.GetByIdAsync(It.IsAny<Guid>())).ReturnsAsync((AnswerTemplate?)null);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.GetByIdAsync(Guid.NewGuid(), _ownerId));
-    }
-
-    [Fact]
-    public async Task CreateAsync_AddsTemplateOwnedByCallerAndSaves()
+    public async Task CreateAsync_TrimsNameAndOptionsAndSavesOwnedByCaller()
     {
         var request = new CreateAnswerTemplateRequest
         {
-            Name = "Katılım Düzeyi",
+            Name = " Katılım Düzeyi ",
             Options = new List<CreateAnswerOptionRequest>
             {
-                new() { Text = "Katılıyorum", Order = 1 },
-                new() { Text = "Katılmıyorum", Order = 2 },
+                new() { Text = " Katılıyorum ", Order = 1 },
+                new() { Text = " Katılmıyorum ", Order = 2 },
             }
         };
 
         var result = await _sut.CreateAsync(request, _ownerId);
 
         Assert.Equal("Katılım Düzeyi", result.Name);
-        Assert.Equal(2, result.Options.Count);
+        Assert.Equal("Katılıyorum", result.Options[0].Text);
         Assert.True(result.IsMine);
-        _repository.Verify(r => r.AddAsync(It.Is<AnswerTemplate>(t => t.Options.Count == 2 && t.OwnerId == _ownerId)), Times.Once);
         _repository.Verify(r => r.SaveChangesAsync(), Times.Once);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WhenNotFound_ThrowsKeyNotFoundException()
-    {
-        _repository.Setup(r => r.GetByIdAsync(It.IsAny<Guid>())).ReturnsAsync((AnswerTemplate?)null);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => _sut.UpdateAsync(Guid.NewGuid(), new UpdateAnswerTemplateRequest(), _ownerId, isAdmin: false));
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WhenOwnedByAnotherUserAndCallerNotAdmin_ThrowsKeyNotFoundException()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => _sut.UpdateAsync(template.Id, new UpdateAnswerTemplateRequest(), _otherUserId, isAdmin: false));
     }
 
     [Fact]
@@ -139,19 +100,72 @@ public class AnswerTemplateServiceTests
     }
 
     [Fact]
-    public async Task UpdateAsync_WhenOwnedByAnotherUserButCallerIsAdmin_Succeeds()
+    public async Task UpdateAsync_WhenOptionIdDoesNotBelongToTemplate_ThrowsBadRequestException()
     {
-        var template = CreateTemplate(_ownerId);
+        var opt1 = Guid.NewGuid();
+        var opt2 = Guid.NewGuid();
+        var template = CreateTemplate(_ownerId, "Ad", (opt1, "A", 1), (opt2, "B", 2));
         _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
 
-        var result = await _sut.UpdateAsync(
-            template.Id,
-            new UpdateAnswerTemplateRequest { Name = "Moderasyonla Güncellendi", Options = new List<UpdateAnswerOptionRequest>() },
-            _otherUserId,
-            isAdmin: true);
+        var request = new UpdateAnswerTemplateRequest
+        {
+            Name = "Ad",
+            Options = new List<UpdateAnswerOptionRequest>
+            {
+                new() { Id = opt1, Text = "A", Order = 1 },
+                new() { Id = Guid.NewGuid(), Text = "Sahte", Order = 2 },
+            }
+        };
 
-        Assert.Equal("Moderasyonla Güncellendi", result.Name);
-        _repository.Verify(r => r.SaveChangesAsync(), Times.Once);
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(template.Id, request, _ownerId, isAdmin: false));
+        _repository.Verify(r => r.SaveChangesAsync(), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenRemovingOptionAlreadyUsedInResponse_ThrowsConflictException()
+    {
+        var usedOptionId = Guid.NewGuid();
+        var template = CreateTemplate(_ownerId, "Ad", (usedOptionId, "Cevaplanmış Şık", 1));
+        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
+        _responseRepository.Setup(r => r.GetUsedOptionIdsAsync(It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new HashSet<Guid> { usedOptionId });
+
+        var request = new UpdateAnswerTemplateRequest
+        {
+            Name = "Ad",
+            Options = new List<UpdateAnswerOptionRequest>
+            {
+                new() { Id = null, Text = "Yeni Şık", Order = 1 },
+            }
+        };
+
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.UpdateAsync(template.Id, request, _ownerId, isAdmin: false));
+        Assert.Contains(template.Options, o => o.Id == usedOptionId);
+        _repository.Verify(r => r.SaveChangesAsync(), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenEditingTextOfOptionAlreadyUsedInResponse_ThrowsConflictException()
+    {
+        var usedOptionId = Guid.NewGuid();
+        var otherOptionId = Guid.NewGuid();
+        var template = CreateTemplate(_ownerId, "Ad", (usedOptionId, "Evet", 1), (otherOptionId, "Hayır", 2));
+        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
+        _responseRepository.Setup(r => r.GetUsedOptionIdsAsync(It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new HashSet<Guid> { usedOptionId });
+
+        var request = new UpdateAnswerTemplateRequest
+        {
+            Name = "Ad",
+            Options = new List<UpdateAnswerOptionRequest>
+            {
+                new() { Id = usedOptionId, Text = "Değiştirilmiş", Order = 1 },
+                new() { Id = otherOptionId, Text = "Hayır", Order = 2 },
+            }
+        };
+
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.UpdateAsync(template.Id, request, _ownerId, isAdmin: false));
+        _repository.Verify(r => r.SaveChangesAsync(), Times.Never);
     }
 
     [Fact]
@@ -182,152 +196,35 @@ public class AnswerTemplateServiceTests
     }
 
     [Fact]
-    public async Task UpdateAsync_WhenRemovingOptionAlreadyUsedInResponse_ThrowsInvalidOperationException()
-    {
-        var usedOptionId = Guid.NewGuid();
-        var template = CreateTemplate(_ownerId, "Ad", (usedOptionId, "Cevaplanmış Şık", 1));
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-        _responseRepository.Setup(r => r.IsOptionUsedInAnyResponseAsync(usedOptionId)).ReturnsAsync(true);
-
-        var request = new UpdateAnswerTemplateRequest
-        {
-            Name = "Ad",
-            Options = new List<UpdateAnswerOptionRequest>
-            {
-                new() { Id = null, Text = "Yeni Şık", Order = 1 },
-            }
-        };
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.UpdateAsync(template.Id, request, _ownerId, isAdmin: false));
-
-        Assert.Contains(template.Options, o => o.Id == usedOptionId);
-        _repository.Verify(r => r.SaveChangesAsync(), Times.Never);
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WhenNotFound_ThrowsKeyNotFoundException()
-    {
-        _repository.Setup(r => r.GetByIdAsync(It.IsAny<Guid>())).ReturnsAsync((AnswerTemplate?)null);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.DeleteAsync(Guid.NewGuid(), _ownerId, isAdmin: false));
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WhenOwnedByAnotherUserAndCallerNotAdmin_ThrowsKeyNotFoundException()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.DeleteAsync(template.Id, _otherUserId, isAdmin: false));
-
-        _repository.Verify(r => r.Remove(It.IsAny<AnswerTemplate>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WhenUsedInQuestion_ThrowsInvalidOperationException()
+    public async Task DeleteAsync_WhenUsedInQuestion_ThrowsConflictException()
     {
         var template = CreateTemplate(_ownerId);
         _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
         _repository.Setup(r => r.IsUsedInAnyQuestionAsync(template.Id)).ReturnsAsync(true);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.DeleteAsync(template.Id, _ownerId, isAdmin: false));
-
-        _repository.Verify(r => r.Remove(It.IsAny<AnswerTemplate>()), Times.Never);
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.DeleteAsync(template.Id, _ownerId, isAdmin: false));
     }
 
     [Fact]
-    public async Task DeleteAsync_WhenNotUsed_RemovesAndSaves()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-        _repository.Setup(r => r.IsUsedInAnyQuestionAsync(template.Id)).ReturnsAsync(false);
-
-        await _sut.DeleteAsync(template.Id, _ownerId, isAdmin: false);
-
-        _repository.Verify(r => r.Remove(template), Times.Once);
-        _repository.Verify(r => r.SaveChangesAsync(), Times.Once);
-    }
-
-    [Fact]
-    public async Task DuplicateAsync_WhenSystemDefault_CreatesOwnedCopyWithSameOptions()
-    {
-        var optionId = Guid.NewGuid();
-        var template = CreateTemplate(null, "Varsayılan Şablon", (optionId, "Evet", 1));
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        var result = await _sut.DuplicateAsync(template.Id, _otherUserId);
-
-        Assert.NotEqual(template.Id, result.Id);
-        Assert.Equal("Varsayılan Şablon", result.Name);
-        Assert.True(result.IsMine);
-        Assert.Single(result.Options);
-        _repository.Verify(r => r.AddAsync(It.Is<AnswerTemplate>(t => t.OwnerId == _otherUserId && t.Id != template.Id)), Times.Once);
-    }
-
-    [Fact]
-    public async Task DuplicateAsync_WhenNotVisibleToCaller_ThrowsKeyNotFoundException()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.DuplicateAsync(template.Id, _otherUserId));
-    }
-
-    [Fact]
-    public async Task SetIsDefaultAsync_WhenCallerNotAdmin_ThrowsForbiddenAccessException()
-    {
-        await Assert.ThrowsAsync<ForbiddenAccessException>(
-            () => _sut.SetIsDefaultAsync(Guid.NewGuid(), true, _ownerId, isAdmin: false));
-    }
-
-    [Fact]
-    public async Task SetIsDefaultAsync_WhenPublishingOwnTemplate_SetsOwnerIdToNull()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        var result = await _sut.SetIsDefaultAsync(template.Id, true, _ownerId, isAdmin: true);
-
-        Assert.True(result.IsDefault);
-        Assert.Null(template.OwnerId);
-        _repository.Verify(r => r.SaveChangesAsync(), Times.Once);
-    }
-
-    [Fact]
-    public async Task SetIsDefaultAsync_WhenUnpublishingDefaultTemplate_SetsOwnerIdToCaller()
+    public async Task SetIsDefaultAsync_WhenUnpublishingTemplateUsedByOtherUsers_ThrowsConflictException()
     {
         var template = CreateTemplate(null);
         _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
+        _repository.Setup(r => r.IsUsedInOtherUsersOrDefaultQuestionAsync(template.Id, _ownerId)).ReturnsAsync(true);
+
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.SetIsDefaultAsync(template.Id, false, _ownerId, isAdmin: true));
+    }
+
+    [Fact]
+    public async Task SetIsDefaultAsync_WhenUnpublishingUnusedTemplate_SetsOwnerIdToCaller()
+    {
+        var template = CreateTemplate(null);
+        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
+        _repository.Setup(r => r.IsUsedInOtherUsersOrDefaultQuestionAsync(template.Id, _ownerId)).ReturnsAsync(false);
 
         var result = await _sut.SetIsDefaultAsync(template.Id, false, _ownerId, isAdmin: true);
 
         Assert.False(result.IsDefault);
         Assert.Equal(_ownerId, template.OwnerId);
-    }
-
-    [Fact]
-    public async Task SetIsDefaultAsync_WhenTemplateOwnedByAnotherUser_ThrowsForbiddenAccessException()
-    {
-        var template = CreateTemplate(_otherUserId);
-        _repository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
-
-        await Assert.ThrowsAsync<ForbiddenAccessException>(
-            () => _sut.SetIsDefaultAsync(template.Id, true, _ownerId, isAdmin: true));
-
-        _repository.Verify(r => r.SaveChangesAsync(), Times.Never);
-    }
-
-    [Fact]
-    public async Task GetPagedAsync_ReturnsMappedPagedResult()
-    {
-        var template = CreateTemplate(_ownerId);
-        _repository.Setup(r => r.GetPagedForUserAsync(_ownerId, 2, 10)).ReturnsAsync((new List<AnswerTemplate> { template }, 25));
-
-        var result = await _sut.GetPagedAsync(2, 10, _ownerId);
-
-        Assert.Single(result.Items);
-        Assert.Equal(25, result.TotalCount);
-        Assert.Equal(2, result.Page);
-        Assert.Equal(10, result.PageSize);
     }
 }

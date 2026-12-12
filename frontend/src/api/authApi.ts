@@ -13,12 +13,18 @@ export const register = async (data: RegisterRequest): Promise<AuthResponse> => 
     return response.data;
 };
 
-export const logout = async (refreshToken: string): Promise<void> => {
-    await axiosInstance.post('/Auth/logout', { refreshToken });
+export const refresh = async (): Promise<AuthResponse> => {
+    const response = await axiosInstance.post<AuthResponse>('/Auth/refresh', {});
+    return response.data;
 };
 
-export const changePassword = async (data: ChangePasswordRequest): Promise<void> => {
-    await axiosInstance.put('/Auth/password', data);
+export const logout = async (): Promise<void> => {
+    await axiosInstance.post('/Auth/logout', {});
+};
+
+export const changePassword = async (data: ChangePasswordRequest): Promise<AuthResponse> => {
+    const response = await axiosInstance.put<AuthResponse>('/Auth/password', data);
+    return response.data;
 };
 
 export const deleteAccount = async (data: DeleteAccountRequest): Promise<void> => {

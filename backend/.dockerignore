@@ -3,3 +3,9 @@
 tests/
 *.user
 .vs/
+.git/
+Dockerfile
+.dockerignore
+.env*
+*.http
+*.md

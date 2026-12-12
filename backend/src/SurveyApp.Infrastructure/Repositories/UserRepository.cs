@@ -13,12 +13,22 @@ public class UserRepository : GenericRepository<User>, IUserRepository
 
     public async Task<User?> GetByEmailAsync(string email)
     {
-        return await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+        var normalized = email.Trim().ToLowerInvariant();
+        return await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalized);
     }
 
-    public new async Task<(List<User> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
+    public async Task<List<User>> GetByIdsAsync(IEnumerable<Guid> ids)
     {
-        var query = _context.Users.AsQueryable();
+        var idList = ids.ToList();
+        return await _context.Users
+            .AsNoTracking()
+            .Where(u => idList.Contains(u.Id))
+            .ToListAsync();
+    }
+
+    public override async Task<(List<User> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
+    {
+        var query = _context.Users.AsNoTracking();
 
         var totalCount = await query.CountAsync();
         var items = await query
@@ -31,8 +41,14 @@ public class UserRepository : GenericRepository<User>, IUserRepository
 
     public async Task<List<User>> SearchByEmailAsync(string query, int limit)
     {
+        var escaped = query
+            .Replace("\\", "\\\\")
+            .Replace("%", "\\%")
+            .Replace("_", "\\_");
+
         return await _context.Users
-            .Where(u => EF.Functions.ILike(u.Email, $"%{query}%"))
+            .AsNoTracking()
+            .Where(u => EF.Functions.ILike(u.Email, $"%{escaped}%", "\\"))
             .OrderBy(u => u.Email)
             .Take(limit)
             .ToListAsync();

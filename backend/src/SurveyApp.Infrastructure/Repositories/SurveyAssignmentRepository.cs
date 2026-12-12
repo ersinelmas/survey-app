@@ -17,14 +17,30 @@ public class SurveyAssignmentRepository : ISurveyAssignmentRepository
     public async Task<List<SurveyAssignment>> GetByUserIdAsync(Guid userId)
     {
         return await _context.SurveyAssignments
+            .AsNoTracking()
             .Include(a => a.Survey)
             .Where(a => a.UserId == userId)
+            .ToListAsync();
+    }
+
+    public async Task<List<SurveyAssignment>> GetActivePendingByUserIdAsync(Guid userId, DateTime utcNow)
+    {
+        return await _context.SurveyAssignments
+            .AsNoTracking()
+            .Include(a => a.Survey)
+            .Where(a => a.UserId == userId
+                && !a.IsCompleted
+                && a.Survey.IsActive
+                && a.Survey.StartDate <= utcNow
+                && a.Survey.EndDate >= utcNow)
+            .OrderBy(a => a.Survey.EndDate)
             .ToListAsync();
     }
 
     public async Task<SurveyAssignment?> GetByUserAndSurveyAsync(Guid userId, Guid surveyId)
     {
         return await _context.SurveyAssignments
+            .AsSplitQuery()
             .Include(a => a.Survey)
                 .ThenInclude(s => s.SurveyQuestions)
                     .ThenInclude(sq => sq.Question)

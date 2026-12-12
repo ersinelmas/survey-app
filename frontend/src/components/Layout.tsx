@@ -1,11 +1,11 @@
 import {
     AppBar, Toolbar, Typography, Box, Avatar, Tabs, Tab, IconButton, Menu, MenuItem, ListItemIcon, Divider,
-    Drawer, List, ListItemButton, ListItemText,
+    Drawer, List, ListItemButton, ListItemText, Button,
 } from '@mui/material';
 import { KeyboardArrowDown, Person, Logout, Menu as MenuIcon } from '@mui/icons-material';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 
 const tabs = [
     { label: 'Panel', path: '/dashboard' },
@@ -34,7 +34,6 @@ function Layout({ children }: { children: ReactNode }) {
     };
 
     const avatarLetter = email ? email.charAt(0).toUpperCase() : '?';
-
     const activeTab = [...tabs].reverse().find((t) => location.pathname.startsWith(t.path))?.path ?? false;
 
     return (
@@ -44,29 +43,41 @@ function Layout({ children }: { children: ReactNode }) {
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
                         <IconButton
                             color="inherit"
+                            aria-label="Navigasyon menüsünü aç"
                             onClick={() => setDrawerOpen(true)}
                             sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
                         >
                             <MenuIcon />
                         </IconButton>
-                        <Box
+                        <Button
+                            color="inherit"
                             onClick={() => navigate('/dashboard')}
-                            sx={{ display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', minWidth: 0 }}
+                            sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                                minWidth: 0,
+                                textTransform: 'none',
+                                px: 1,
+                            }}
                         >
-                        <Box
-                            component="img"
-                            src="/favicon.svg"
-                            alt="Survey App logo"
-                            sx={{ width: 28, height: 28, filter: 'brightness(0) invert(1)', flexShrink: 0 }}
-                        />
-                        <Typography variant="h6" noWrap sx={{ fontSize: { xs: '1.05rem', sm: '1.25rem' } }}>
-                            Survey App
-                        </Typography>
-                        </Box>
+                            <Box
+                                component="img"
+                                src="/favicon.svg"
+                                alt=""
+                                sx={{ width: 28, height: 28, filter: 'brightness(0) invert(1)', flexShrink: 0 }}
+                            />
+                            <Typography variant="h6" noWrap sx={{ fontSize: { xs: '1.05rem', sm: '1.25rem' } }}>
+                                Survey App
+                            </Typography>
+                        </Button>
                     </Box>
                     <Box sx={{ display: 'flex', alignItems: 'center' }}>
                         <IconButton
                             color="inherit"
+                            aria-label="Kullanıcı menüsü"
+                            aria-haspopup="menu"
+                            aria-expanded={!!menuAnchor}
                             onClick={(e) => setMenuAnchor(e.currentTarget)}
                             sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, borderRadius: 2, px: 1 }}
                         >
@@ -149,7 +160,9 @@ function Layout({ children }: { children: ReactNode }) {
                     </List>
                 </Box>
             </Drawer>
-            <Box sx={{ padding: { xs: 2, sm: 3 } }}>{children}</Box>
+            <Box component="main" sx={{ padding: { xs: 2, sm: 3 } }}>
+                {children}
+            </Box>
         </Box>
     );
 }

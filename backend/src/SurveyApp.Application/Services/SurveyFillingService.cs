@@ -1,4 +1,5 @@
 using SurveyApp.Application.DTOs.SurveyFilling;
+using SurveyApp.Application.Exceptions;
 using SurveyApp.Core.Entities;
 using SurveyApp.Core.Enums;
 using SurveyApp.Core.Interfaces;
@@ -10,27 +11,25 @@ public class SurveyFillingService
     private readonly ISurveyAssignmentRepository _assignmentRepository;
     private readonly ISurveyRepository _surveyRepository;
     private readonly ISurveyResponseRepository _responseRepository;
+    private readonly IUnitOfWork _unitOfWork;
 
     public SurveyFillingService(
         ISurveyAssignmentRepository assignmentRepository,
         ISurveyRepository surveyRepository,
-        ISurveyResponseRepository responseRepository)
+        ISurveyResponseRepository responseRepository,
+        IUnitOfWork unitOfWork)
     {
         _assignmentRepository = assignmentRepository;
         _surveyRepository = surveyRepository;
         _responseRepository = responseRepository;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task<List<AssignedSurveyDto>> GetMyActiveSurveysAsync(Guid userId)
     {
-        var assignments = await _assignmentRepository.GetByUserIdAsync(userId);
-        var now = DateTime.UtcNow;
+        var assignments = await _assignmentRepository.GetActivePendingByUserIdAsync(userId, DateTime.UtcNow);
 
         return assignments
-            .Where(a => !a.IsCompleted
-                && a.Survey.IsActive
-                && a.Survey.StartDate <= now
-                && a.Survey.EndDate >= now)
             .Select(a => new AssignedSurveyDto
             {
                 SurveyId = a.Survey.Id,
@@ -45,14 +44,12 @@ public class SurveyFillingService
     {
         var assignment = await _assignmentRepository.GetByUserAndSurveyAsync(userId, surveyId);
         if (assignment is null)
-            throw new KeyNotFoundException("Bu anket size atanmamış.");
+            throw new NotFoundException("Bu anket size atanmamış.");
 
         if (assignment.IsCompleted)
-            throw new InvalidOperationException("Bu anketi zaten doldurdunuz.");
+            throw new ConflictException("Bu anketi zaten doldurdunuz.");
 
-        var now = DateTime.UtcNow;
-        if (assignment.Survey.StartDate > now || assignment.Survey.EndDate < now)
-            throw new InvalidOperationException("Bu anket şu anda aktif değil.");
+        EnsureSurveyIsOpen(assignment.Survey, DateTime.UtcNow);
 
         return new SurveyFillDetailDto
         {
@@ -67,45 +64,52 @@ public class SurveyFillingService
     {
         var assignment = await _assignmentRepository.GetByUserAndSurveyAsync(userId, surveyId);
         if (assignment is null)
-            throw new KeyNotFoundException("Bu anket size atanmamış.");
+            throw new NotFoundException("Bu anket size atanmamış.");
 
         if (assignment.IsCompleted)
-            throw new InvalidOperationException("Bu anketi zaten doldurdunuz.");
+            throw new ConflictException("Bu anketi zaten doldurdunuz.");
+
+        var now = DateTime.UtcNow;
+        EnsureSurveyIsOpen(assignment.Survey, now);
 
         var alreadyRespondedElsewhere = await _responseRepository.HasRespondedAsync(surveyId, userId, respondentToken: null);
         if (alreadyRespondedElsewhere)
         {
+            var lastAnswered = await _responseRepository.GetLastAnsweredAtByUsersAsync(surveyId, new[] { userId });
             assignment.IsCompleted = true;
-            assignment.CompletedAt = DateTime.UtcNow;
-            await _assignmentRepository.SaveChangesAsync();
-            throw new InvalidOperationException("Bu anketi zaten doldurdunuz.");
+            assignment.CompletedAt = lastAnswered.TryGetValue(userId, out var answeredAt) ? answeredAt : now;
+            await _unitOfWork.SaveChangesAsync();
+            throw new ConflictException("Bu anketi zaten doldurdunuz.");
         }
 
-        ValidateAnswers(assignment.Survey.SurveyQuestions, request.Answers);
+        var questionsById = assignment.Survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId, sq => sq.Question);
+        ValidateAnswers(questionsById, request.Answers);
 
-        var responses = BuildResponses(request.Answers, r =>
+        var submissionId = Guid.NewGuid();
+        var responses = BuildResponses(questionsById, request.Answers, r =>
         {
             r.SurveyId = surveyId;
             r.UserId = userId;
+            r.SubmissionId = submissionId;
+            r.AnsweredAt = now;
         });
 
-        await _responseRepository.AddRangeAsync(responses);
-
-        assignment.IsCompleted = true;
-        assignment.CompletedAt = DateTime.UtcNow;
-
-        await _responseRepository.SaveChangesAsync();
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            await _responseRepository.AddRangeAsync(responses);
+            assignment.IsCompleted = true;
+            assignment.CompletedAt = now;
+            await _unitOfWork.SaveChangesAsync();
+        });
     }
 
     public async Task<PublicSurveyDetailDto> GetPublicSurveyAsync(Guid surveyId, Guid? currentUserId)
     {
         var survey = await _surveyRepository.GetByIdForFillingAsync(surveyId);
         if (survey is null || !survey.IsPublic)
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
-        var now = DateTime.UtcNow;
-        if (!survey.IsActive || survey.StartDate > now || survey.EndDate < now)
-            throw new InvalidOperationException("Bu anket şu anda aktif değil.");
+        EnsureSurveyIsOpen(survey, DateTime.UtcNow);
 
         var requireLogin = survey.RequireLoginForPublicResponses;
         if (requireLogin && !currentUserId.HasValue)
@@ -116,9 +120,13 @@ public class SurveyFillingService
                 Title = survey.Title,
                 Description = survey.Description,
                 RequireLogin = true,
+                HasAlreadyResponded = false,
                 Questions = new List<SurveyFillQuestionDto>()
             };
         }
+
+        var hasAlreadyResponded = currentUserId.HasValue &&
+            await _responseRepository.HasRespondedAsync(surveyId, currentUserId.Value, respondentToken: null);
 
         return new PublicSurveyDetailDto
         {
@@ -126,6 +134,7 @@ public class SurveyFillingService
             Title = survey.Title,
             Description = survey.Description,
             RequireLogin = requireLogin,
+            HasAlreadyResponded = hasAlreadyResponded,
             Questions = MapFillQuestions(survey.SurveyQuestions)
         };
     }
@@ -134,52 +143,70 @@ public class SurveyFillingService
     {
         var survey = await _surveyRepository.GetByIdForFillingAsync(surveyId);
         if (survey is null || !survey.IsPublic)
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
         var now = DateTime.UtcNow;
-        if (!survey.IsActive || survey.StartDate > now || survey.EndDate < now)
-            throw new InvalidOperationException("Bu anket şu anda aktif değil.");
+        EnsureSurveyIsOpen(survey, now);
 
         if (survey.RequireLoginForPublicResponses && !currentUserId.HasValue)
-            throw new UnauthorizedAccessException("Bu anketi yanıtlamak için giriş yapmalısınız.");
+            throw new UnauthorizedException("Bu anketi yanıtlamak için giriş yapmalısınız.");
 
-        var alreadyResponded = await _responseRepository.HasRespondedAsync(surveyId, currentUserId, request.RespondentToken);
+        var normalizedToken = currentUserId.HasValue ? null : request.RespondentToken?.Trim();
+        if (!currentUserId.HasValue && string.IsNullOrWhiteSpace(normalizedToken))
+            throw new BadRequestException("Anonim yanıt için katılımcı belirteci gereklidir.");
+
+        var alreadyResponded = await _responseRepository.HasRespondedAsync(surveyId, currentUserId, normalizedToken);
         if (alreadyResponded)
-            throw new InvalidOperationException("Bu anketi zaten yanıtladınız.");
+            throw new ConflictException("Bu anketi zaten yanıtladınız.");
 
-        ValidateAnswers(survey.SurveyQuestions, request.Answers);
+        var questionsById = survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId, sq => sq.Question);
+        ValidateAnswers(questionsById, request.Answers);
 
-        var responses = BuildResponses(request.Answers, r =>
+        var submissionId = Guid.NewGuid();
+        var responses = BuildResponses(questionsById, request.Answers, r =>
         {
             r.SurveyId = surveyId;
             r.UserId = currentUserId;
-            r.RespondentToken = currentUserId.HasValue ? null : request.RespondentToken;
+            r.RespondentToken = normalizedToken;
+            r.SubmissionId = submissionId;
+            r.AnsweredAt = now;
         });
 
-        await _responseRepository.AddRangeAsync(responses);
-
-        if (currentUserId.HasValue)
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
         {
-            var assignment = await _assignmentRepository.GetByUserAndSurveyAsync(currentUserId.Value, surveyId);
-            if (assignment is not null && !assignment.IsCompleted)
-            {
-                assignment.IsCompleted = true;
-                assignment.CompletedAt = DateTime.UtcNow;
-            }
-        }
+            await _responseRepository.AddRangeAsync(responses);
 
-        await _responseRepository.SaveChangesAsync();
+            if (currentUserId.HasValue)
+            {
+                var assignment = await _assignmentRepository.GetByUserAndSurveyAsync(currentUserId.Value, surveyId);
+                if (assignment is not null && !assignment.IsCompleted)
+                {
+                    assignment.IsCompleted = true;
+                    assignment.CompletedAt = now;
+                }
+            }
+
+            await _unitOfWork.SaveChangesAsync();
+        });
     }
 
-    private static void ValidateAnswers(IEnumerable<SurveyQuestion> surveyQuestions, List<SubmitAnswerDto> answers)
+    private static void EnsureSurveyIsOpen(Survey survey, DateTime utcNow)
     {
-        var questionsById = surveyQuestions.ToDictionary(sq => sq.QuestionId, sq => sq.Question);
+        if (!survey.IsActive || survey.StartDate > utcNow || survey.EndDate < utcNow)
+            throw new ConflictException("Bu anket şu anda aktif değil.");
+    }
+
+    private static void ValidateAnswers(IReadOnlyDictionary<Guid, Question> questionsById, List<SubmitAnswerDto> answers)
+    {
+        if (answers.Select(a => a.QuestionId).Distinct().Count() != answers.Count)
+            throw new BadRequestException("Aynı soru için birden fazla cevap gönderilemez.");
+
         var answersByQuestionId = answers.ToDictionary(a => a.QuestionId);
 
         if (answers.Count != questionsById.Count
             || !answers.All(a => questionsById.ContainsKey(a.QuestionId)))
         {
-            throw new ArgumentException("Anketteki tüm sorular cevaplanmalıdır.");
+            throw new BadRequestException("Anketteki tüm sorular cevaplanmalıdır.");
         }
 
         foreach (var (questionId, question) in questionsById)
@@ -189,22 +216,28 @@ public class SurveyFillingService
             switch (question.Type)
             {
                 case QuestionType.SingleChoice:
+                    if (!string.IsNullOrWhiteSpace(answer.TextValue))
+                        throw new BadRequestException("Seçmeli sorularda serbest metin gönderilemez.");
                     if (answer.SelectedOptionIds.Count != 1)
-                        throw new ArgumentException("Tekli seçim sorularında tam olarak bir şık seçilmelidir.");
+                        throw new BadRequestException("Tekli seçim sorularında tam olarak bir şık seçilmelidir.");
                     ValidateOptionsBelongToQuestion(question, answer.SelectedOptionIds);
                     break;
 
                 case QuestionType.MultipleChoice:
+                    if (!string.IsNullOrWhiteSpace(answer.TextValue))
+                        throw new BadRequestException("Seçmeli sorularda serbest metin gönderilemez.");
                     if (answer.SelectedOptionIds.Count == 0)
-                        throw new ArgumentException("Çoktan seçmeli sorularda en az bir şık seçilmelidir.");
+                        throw new BadRequestException("Çoktan seçmeli sorularda en az bir şık seçilmelidir.");
                     if (answer.SelectedOptionIds.Distinct().Count() != answer.SelectedOptionIds.Count)
-                        throw new ArgumentException("Aynı şık birden fazla kez seçilemez.");
+                        throw new BadRequestException("Aynı şık birden fazla kez seçilemez.");
                     ValidateOptionsBelongToQuestion(question, answer.SelectedOptionIds);
                     break;
 
                 case QuestionType.FreeText:
+                    if (answer.SelectedOptionIds.Count > 0)
+                        throw new BadRequestException("Serbest metin sorularında şık seçilemez.");
                     if (string.IsNullOrWhiteSpace(answer.TextValue))
-                        throw new ArgumentException("Serbest metin sorusu boş bırakılamaz.");
+                        throw new BadRequestException("Serbest metin sorusu boş bırakılamaz.");
                     break;
             }
         }
@@ -212,41 +245,53 @@ public class SurveyFillingService
 
     private static void ValidateOptionsBelongToQuestion(Question question, IEnumerable<Guid> selectedOptionIds)
     {
-        var validOptionIds = question.AnswerTemplate!.Options.Select(o => o.Id).ToHashSet();
+        if (question.AnswerTemplate is null)
+            throw new BadRequestException("Sorunun cevap şablonu bulunamadı.");
+
+        var validOptionIds = question.AnswerTemplate.Options.Select(o => o.Id).ToHashSet();
         if (selectedOptionIds.Any(id => !validOptionIds.Contains(id)))
-            throw new ArgumentException("Seçilen şık, ilgili soruya ait değil.");
+            throw new BadRequestException("Seçilen şık, ilgili soruya ait değil.");
     }
 
-    private static IEnumerable<SurveyResponse> BuildResponses(List<SubmitAnswerDto> answers, Action<SurveyResponse> configure)
+    private static List<SurveyResponse> BuildResponses(
+        IReadOnlyDictionary<Guid, Question> questionsById,
+        List<SubmitAnswerDto> answers,
+        Action<SurveyResponse> configure)
     {
+        var result = new List<SurveyResponse>();
         foreach (var answer in answers)
         {
-            if (answer.SelectedOptionIds.Count > 0)
+            var question = questionsById[answer.QuestionId];
+            switch (question.Type)
             {
-                foreach (var optionId in answer.SelectedOptionIds)
-                {
-                    var response = new SurveyResponse
+                case QuestionType.SingleChoice:
+                case QuestionType.MultipleChoice:
+                    foreach (var optionId in answer.SelectedOptionIds)
+                    {
+                        var response = new SurveyResponse
+                        {
+                            Id = Guid.NewGuid(),
+                            QuestionId = answer.QuestionId,
+                            SelectedOptionId = optionId
+                        };
+                        configure(response);
+                        result.Add(response);
+                    }
+                    break;
+
+                case QuestionType.FreeText:
+                    var textResponse = new SurveyResponse
                     {
                         Id = Guid.NewGuid(),
                         QuestionId = answer.QuestionId,
-                        SelectedOptionId = optionId
+                        TextValue = answer.TextValue!.Trim()
                     };
-                    configure(response);
-                    yield return response;
-                }
-            }
-            else
-            {
-                var response = new SurveyResponse
-                {
-                    Id = Guid.NewGuid(),
-                    QuestionId = answer.QuestionId,
-                    TextValue = answer.TextValue
-                };
-                configure(response);
-                yield return response;
+                    configure(textResponse);
+                    result.Add(textResponse);
+                    break;
             }
         }
+        return result;
     }
 
     private static List<SurveyFillQuestionDto> MapFillQuestions(IEnumerable<SurveyQuestion> surveyQuestions)

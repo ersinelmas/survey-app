@@ -15,19 +15,20 @@ public class GenericRepository<T> : IGenericRepository<T> where T : class
         _dbSet = context.Set<T>();
     }
 
-    public async Task<List<T>> GetAllAsync()
+    public virtual async Task<List<T>> GetAllAsync()
     {
-        return await _dbSet.ToListAsync();
+        return await _dbSet.AsNoTracking().ToListAsync();
     }
 
-    public async Task<(List<T> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
+    public virtual async Task<(List<T> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
     {
-        var totalCount = await _dbSet.CountAsync();
-        var items = await _dbSet.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var query = _dbSet.AsNoTracking();
+        var totalCount = await query.CountAsync();
+        var items = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return (items, totalCount);
     }
 
-    public async Task<T?> GetByIdAsync(Guid id)
+    public virtual async Task<T?> GetByIdAsync(Guid id)
     {
         return await _dbSet.FindAsync(id);
     }

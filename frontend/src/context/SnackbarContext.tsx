@@ -1,34 +1,30 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Snackbar, Alert, type AlertColor } from '@mui/material';
-
-interface SnackbarContextType {
-    showError: (message: string) => void;
-    showSuccess: (message: string) => void;
-}
-
-const SnackbarContext = createContext<SnackbarContextType | undefined>(undefined);
+import { SnackbarContext } from './snackbarContextDef';
 
 export function SnackbarProvider({ children }: { children: ReactNode }) {
     const [message, setMessage] = useState('');
     const [severity, setSeverity] = useState<AlertColor>('error');
     const [open, setOpen] = useState(false);
 
-    const showError = (msg: string) => {
+    const showError = useCallback((msg: string) => {
         setMessage(msg);
         setSeverity('error');
         setOpen(true);
-    };
+    }, []);
 
-    const showSuccess = (msg: string) => {
+    const showSuccess = useCallback((msg: string) => {
         setMessage(msg);
         setSeverity('success');
         setOpen(true);
-    };
+    }, []);
 
-    const handleClose = () => setOpen(false);
+    const handleClose = useCallback(() => setOpen(false), []);
+
+    const value = useMemo(() => ({ showError, showSuccess }), [showError, showSuccess]);
 
     return (
-        <SnackbarContext.Provider value={{ showError, showSuccess }}>
+        <SnackbarContext.Provider value={value}>
             {children}
             <Snackbar open={open} autoHideDuration={5000} onClose={handleClose}>
                 <Alert onClose={handleClose} severity={severity} sx={{ width: '100%' }}>
@@ -37,12 +33,4 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
             </Snackbar>
         </SnackbarContext.Provider>
     );
-}
-
-export function useSnackbar() {
-    const context = useContext(SnackbarContext);
-    if (!context) {
-        throw new Error('useSnackbar must be used within SnackbarProvider');
-    }
-    return context;
 }

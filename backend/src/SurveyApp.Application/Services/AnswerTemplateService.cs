@@ -35,11 +35,11 @@ public class AnswerTemplateService
         };
     }
 
-    public async Task<AnswerTemplateDto> GetByIdAsync(Guid id, Guid currentUserId)
+    public async Task<AnswerTemplateDto> GetByIdAsync(Guid id, Guid currentUserId, bool isAdmin = false)
     {
         var template = await _repository.GetByIdAsync(id);
-        if (template is null || !IsVisibleTo(template, currentUserId))
-            throw new KeyNotFoundException("Cevap şablonu bulunamadı.");
+        if (template is null || !(isAdmin || IsVisibleTo(template, currentUserId)))
+            throw new NotFoundException("Cevap şablonu bulunamadı.");
 
         return MapToDto(template, currentUserId);
     }
@@ -49,12 +49,12 @@ public class AnswerTemplateService
         var template = new AnswerTemplate
         {
             Id = Guid.NewGuid(),
-            Name = request.Name,
+            Name = request.Name.Trim(),
             OwnerId = currentUserId,
             Options = request.Options.Select(o => new AnswerOption
             {
                 Id = Guid.NewGuid(),
-                Text = o.Text,
+                Text = o.Text.Trim(),
                 Order = o.Order
             }).ToList()
         };
@@ -69,21 +69,36 @@ public class AnswerTemplateService
     {
         var template = await _repository.GetByIdAsync(id);
         if (template is null || !(isAdmin || IsVisibleTo(template, currentUserId)))
-            throw new KeyNotFoundException("Cevap şablonu bulunamadı.");
+            throw new NotFoundException("Cevap şablonu bulunamadı.");
 
         if (!CanModify(template, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu cevap şablonunu düzenleme yetkiniz yok.");
 
-        template.Name = request.Name;
+        var existingById = template.Options.ToDictionary(o => o.Id);
+        foreach (var optionRequest in request.Options)
+        {
+            if (optionRequest.Id.HasValue && !existingById.ContainsKey(optionRequest.Id.Value))
+                throw new BadRequestException($"Belirtilen şık bu şablona ait değil: {optionRequest.Id.Value}");
+        }
 
         var incomingIds = request.Options.Where(o => o.Id.HasValue).Select(o => o.Id!.Value).ToHashSet();
         var toRemove = template.Options.Where(o => !incomingIds.Contains(o.Id)).ToList();
 
+        var modifiedOrRemovedIds = toRemove.Select(o => o.Id)
+            .Concat(request.Options
+                .Where(o => o.Id.HasValue && existingById[o.Id.Value].Text != o.Text.Trim())
+                .Select(o => o.Id!.Value))
+            .Distinct()
+            .ToList();
+
+        var usedOptionIds = modifiedOrRemovedIds.Count > 0
+            ? await _responseRepository.GetUsedOptionIdsAsync(modifiedOrRemovedIds)
+            : new HashSet<Guid>();
+
         foreach (var option in toRemove)
         {
-            var isUsed = await _responseRepository.IsOptionUsedInAnyResponseAsync(option.Id);
-            if (isUsed)
-                throw new InvalidOperationException($"'{option.Text}' şıkkı en az bir ankette cevaplanmış, silinemez. Metnini güncelleyebilir veya yeni bir şık ekleyebilirsiniz.");
+            if (usedOptionIds.Contains(option.Id))
+                throw new ConflictException($"'{option.Text}' şıkkı en az bir ankette cevaplanmış, silinemez. Yeni bir şık ekleyebilirsiniz.");
         }
 
         foreach (var optionRequest in request.Options)
@@ -91,28 +106,24 @@ public class AnswerTemplateService
             if (!optionRequest.Id.HasValue)
                 continue;
 
-            var existing = template.Options.FirstOrDefault(o => o.Id == optionRequest.Id.Value);
-            if (existing is not null && existing.Text != optionRequest.Text)
-            {
-                var isUsed = await _responseRepository.IsOptionUsedInAnyResponseAsync(existing.Id);
-                if (isUsed)
-                    throw new InvalidOperationException($"'{existing.Text}' şıkkı en az bir ankette cevaplanmış, metni değiştirilemez. Bunun yerine yeni bir şık ekleyebilirsiniz.");
-            }
+            var existing = existingById[optionRequest.Id.Value];
+            if (existing.Text != optionRequest.Text.Trim() && usedOptionIds.Contains(existing.Id))
+                throw new ConflictException($"'{existing.Text}' şıkkı en az bir ankette cevaplanmış, metni değiştirilemez. Bunun yerine yeni bir şık ekleyebilirsiniz.");
         }
+
+        template.Name = request.Name.Trim();
 
         foreach (var option in toRemove)
             template.Options.Remove(option);
 
         foreach (var optionRequest in request.Options)
         {
+            var trimmedText = optionRequest.Text.Trim();
             if (optionRequest.Id.HasValue)
             {
-                var existing = template.Options.FirstOrDefault(o => o.Id == optionRequest.Id.Value);
-                if (existing is not null)
-                {
-                    existing.Text = optionRequest.Text;
-                    existing.Order = optionRequest.Order;
-                }
+                var existing = existingById[optionRequest.Id.Value];
+                existing.Text = trimmedText;
+                existing.Order = optionRequest.Order;
             }
             else
             {
@@ -120,7 +131,7 @@ public class AnswerTemplateService
                 {
                     Id = Guid.NewGuid(),
                     AnswerTemplateId = template.Id,
-                    Text = optionRequest.Text,
+                    Text = trimmedText,
                     Order = optionRequest.Order
                 };
                 _repository.AddOption(newOption);
@@ -136,24 +147,24 @@ public class AnswerTemplateService
     {
         var template = await _repository.GetByIdAsync(id);
         if (template is null || !(isAdmin || IsVisibleTo(template, currentUserId)))
-            throw new KeyNotFoundException("Cevap şablonu bulunamadı.");
+            throw new NotFoundException("Cevap şablonu bulunamadı.");
 
         if (!CanModify(template, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu cevap şablonunu silme yetkiniz yok.");
 
         var isUsed = await _repository.IsUsedInAnyQuestionAsync(id);
         if (isUsed)
-            throw new InvalidOperationException("Bu cevap şablonu bir veya daha fazla soruda kullanılıyor, silinemez. Önce ilgili soruları güncelleyin veya silin.");
+            throw new ConflictException("Bu cevap şablonu bir veya daha fazla soruda kullanılıyor, silinemez. Önce ilgili soruları güncelleyin veya silin.");
 
         _repository.Remove(template);
         await _repository.SaveChangesAsync();
     }
 
-    public async Task<AnswerTemplateDto> DuplicateAsync(Guid id, Guid currentUserId)
+    public async Task<AnswerTemplateDto> DuplicateAsync(Guid id, Guid currentUserId, bool isAdmin = false)
     {
         var source = await _repository.GetByIdAsync(id);
-        if (source is null || !IsVisibleTo(source, currentUserId))
-            throw new KeyNotFoundException("Cevap şablonu bulunamadı.");
+        if (source is null || !(isAdmin || IsVisibleTo(source, currentUserId)))
+            throw new NotFoundException("Cevap şablonu bulunamadı.");
 
         var copy = new AnswerTemplate
         {
@@ -183,10 +194,13 @@ public class AnswerTemplateService
 
         var template = await _repository.GetByIdAsync(id);
         if (template is null)
-            throw new KeyNotFoundException("Cevap şablonu bulunamadı.");
+            throw new NotFoundException("Cevap şablonu bulunamadı.");
 
         if (!(template.OwnerId is null || template.OwnerId == currentUserId))
             throw new ForbiddenAccessException("Başka bir kullanıcının içeriğini varsayılan yapamazsınız.");
+
+        if (!isDefault && await _repository.IsUsedInOtherUsersOrDefaultQuestionAsync(id, currentUserId))
+            throw new ConflictException("Bu varsayılan şablon başka kullanıcıların veya varsayılan soruların altında kullanıldığı için gizlenemez.");
 
         template.OwnerId = isDefault ? null : currentUserId;
         await _repository.SaveChangesAsync();

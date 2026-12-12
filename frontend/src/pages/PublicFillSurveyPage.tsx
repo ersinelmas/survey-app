@@ -1,24 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
-import {
-    Box, Typography, Paper, RadioGroup, Radio, Checkbox, FormControlLabel, FormControl,
-    FormLabel, FormGroup, TextField, Button, Alert, Container, Link,
-} from '@mui/material';
+import { Box, Typography, Paper, Button, Alert, Container, Link } from '@mui/material';
+import SurveyQuestionInput from '../components/SurveyQuestionInput';
+import { isQuestionAnswered, type QuestionAnswer } from '../utils/surveyFillingUtils';
 import { getPublicSurvey, submitPublicSurvey } from '../api/surveyFillingApi';
 import type { PublicSurveyDetail, SurveyFillQuestion, SubmitAnswer } from '../types/surveyFilling';
 import { extractErrorMessage } from '../api/errorHelper';
-import { useAuth } from '../context/AuthContext';
-
-interface QuestionAnswer {
-    optionIds: string[];
-    text: string;
-}
-
-function isAnswered(question: SurveyFillQuestion, answer: QuestionAnswer | undefined): boolean {
-    if (!answer) return false;
-    if (question.type === 'FreeText') return answer.text.trim().length > 0;
-    return answer.optionIds.length > 0;
-}
+import { useAuth } from '../context/useAuth';
 
 function toSubmitAnswer(questionId: string, question: SurveyFillQuestion, answer: QuestionAnswer): SubmitAnswer {
     if (question.type === 'FreeText') {
@@ -53,10 +41,28 @@ function PublicFillSurveyPage() {
 
     useEffect(() => {
         if (!surveyId) return;
+        let active = true;
+
         getPublicSurvey(surveyId)
-            .then(setSurvey)
-            .catch(() => setError('Bu anket şu anda görüntülenemiyor.'))
-            .finally(() => setLoading(false));
+            .then((data) => {
+                if (!active) return;
+                setSurvey(data);
+                setAnswers({});
+                setSubmitted(false);
+                setError('');
+            })
+            .catch((err) => {
+                if (!active) return;
+                setSurvey(null);
+                setError(extractErrorMessage(err));
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
     }, [surveyId]);
 
     const handleSingleChoiceChange = (questionId: string, optionId: string) => {
@@ -75,10 +81,11 @@ function PublicFillSurveyPage() {
         setAnswers((prev) => ({ ...prev, [questionId]: { optionIds: [], text } }));
     };
 
-    const handleSubmit = async () => {
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
         if (!survey || !surveyId || submitting) return;
 
-        if (!survey.questions.every((q) => isAnswered(q, answers[q.questionId]))) {
+        if (!survey.questions.every((q) => isQuestionAnswered(q, answers[q.questionId]))) {
             setError('Lütfen tüm soruları cevaplayın.');
             return;
         }
@@ -87,7 +94,10 @@ function PublicFillSurveyPage() {
         setError('');
         try {
             await submitPublicSurvey(surveyId, {
-                answers: survey.questions.map((q) => toSubmitAnswer(q.questionId, q, answers[q.questionId])),
+                answers: survey.questions.map((q) => {
+                    const ans = answers[q.questionId] ?? { optionIds: [], text: '' };
+                    return toSubmitAnswer(q.questionId, q, ans);
+                }),
                 respondentToken: getOrCreateRespondentToken(surveyId),
             });
             setSubmitted(true);
@@ -99,7 +109,7 @@ function PublicFillSurveyPage() {
     };
 
     return (
-        <Container maxWidth="sm" sx={{ py: { xs: 3, sm: 5 } }}>
+        <Container component="main" maxWidth="sm" sx={{ py: { xs: 3, sm: 5 } }}>
             {loading && <Typography>Yükleniyor...</Typography>}
 
             {!loading && !survey && (
@@ -108,7 +118,7 @@ function PublicFillSurveyPage() {
 
             {!loading && survey && survey.requireLogin && !isAuthenticated && (
                 <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" sx={{ mb: 1 }}>{survey.title}</Typography>
+                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>{survey.title}</Typography>
                     <Alert severity="info" sx={{ mb: 2 }}>
                         Bu anketi yanıtlamak için giriş yapmanız gerekiyor.
                     </Alert>
@@ -131,78 +141,60 @@ function PublicFillSurveyPage() {
                 </Paper>
             )}
 
-            {!loading && survey && (!survey.requireLogin || isAuthenticated) && !submitted && (
+            {!loading && survey && (!survey.requireLogin || isAuthenticated) && survey.hasAlreadyResponded && !submitted && (
+                <Paper sx={{ p: 3, textAlign: 'center' }}>
+                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>{survey.title}</Typography>
+                    <Alert severity="info" sx={{ mb: 2, textAlign: 'left' }}>
+                        Bu anketi daha önce yanıtladınız.
+                    </Alert>
+                    {isAuthenticated && (
+                        <Button variant="outlined" onClick={() => navigate('/dashboard')}>
+                            Panele Dön
+                        </Button>
+                    )}
+                </Paper>
+            )}
+
+            {!loading && survey && (!survey.requireLogin || isAuthenticated) && !survey.hasAlreadyResponded && !submitted && (
                 <>
-                    <Typography variant="h5">{survey.title}</Typography>
+                    <Typography variant="h5" component="h1">{survey.title}</Typography>
                     <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
                         {survey.description}
                     </Typography>
 
                     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-                    {survey.questions.map((question, index) => (
-                        <Paper key={question.questionId} sx={{ p: 2, mb: 2 }}>
-                            <FormControl fullWidth>
-                                <FormLabel>
-                                    {index + 1}. {question.text}
-                                </FormLabel>
-                                {question.type === 'SingleChoice' && (
-                                    <RadioGroup
-                                        value={answers[question.questionId]?.optionIds[0] || ''}
-                                        onChange={(e) => handleSingleChoiceChange(question.questionId, e.target.value)}
-                                    >
-                                        {question.options.map((option) => (
-                                            <FormControlLabel
-                                                key={option.optionId}
-                                                value={option.optionId}
-                                                control={<Radio />}
-                                                label={option.text}
-                                            />
-                                        ))}
-                                    </RadioGroup>
-                                )}
-                                {question.type === 'MultipleChoice' && (
-                                    <FormGroup>
-                                        {question.options.map((option) => (
-                                            <FormControlLabel
-                                                key={option.optionId}
-                                                control={
-                                                    <Checkbox
-                                                        checked={answers[question.questionId]?.optionIds.includes(option.optionId) ?? false}
-                                                        onChange={(e) => handleMultipleChoiceChange(question.questionId, option.optionId, e.target.checked)}
-                                                    />
-                                                }
-                                                label={option.text}
-                                            />
-                                        ))}
-                                    </FormGroup>
-                                )}
-                                {question.type === 'FreeText' && (
-                                    <TextField
-                                        multiline
-                                        minRows={2}
-                                        sx={{ mt: 1 }}
-                                        value={answers[question.questionId]?.text ?? ''}
-                                        onChange={(e) => handleTextChange(question.questionId, e.target.value)}
-                                    />
-                                )}
-                            </FormControl>
-                        </Paper>
-                    ))}
+                    <form onSubmit={handleSubmit}>
+                        {survey.questions.map((question, index) => (
+                            <SurveyQuestionInput
+                                key={question.questionId}
+                                question={question}
+                                index={index}
+                                answer={answers[question.questionId]}
+                                onSingleChoiceChange={handleSingleChoiceChange}
+                                onMultipleChoiceChange={handleMultipleChoiceChange}
+                                onTextChange={handleTextChange}
+                            />
+                        ))}
 
-                    <Button variant="contained" onClick={handleSubmit} disabled={submitting}>
-                        {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
-                    </Button>
+                        <Button type="submit" variant="contained" disabled={submitting}>
+                            {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
+                        </Button>
+                    </form>
                 </>
             )}
 
             {submitted && (
                 <Paper sx={{ p: 3, textAlign: 'center' }}>
-                    <Typography variant="h6" sx={{ mb: 1 }}>Teşekkürler!</Typography>
-                    <Typography color="text.secondary" sx={{ mb: 2 }}>
+                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>Teşekkürler!</Typography>
+                    <Typography color="text.secondary" sx={{ mb: isAuthenticated ? 2 : 0 }}>
                         Yanıtınız kaydedildi.
                     </Typography>
-                    <Link component="button" onClick={() => navigate('/')}>Ana sayfaya dön</Link>
+                    {isAuthenticated && (
+                        <Link component="button" onClick={() => navigate('/dashboard')}>
+                            Panele dön
+                        </Link>
+                    )}
                 </Paper>
             )}
         </Container>

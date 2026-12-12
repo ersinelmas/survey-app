@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SurveyApp.Api.Extensions;
 using SurveyApp.Application.DTOs.SurveyFilling;
 using SurveyApp.Application.Services;
@@ -24,6 +25,7 @@ public class PublicSurveyController : ControllerBase
     }
 
     [HttpPost("{surveyId}/submit")]
+    [EnableRateLimiting("public-submit")]
     public async Task<IActionResult> Submit(Guid surveyId, SubmitPublicSurveyRequest request)
     {
         await _service.SubmitPublicAsync(surveyId, User.TryGetUserId(), request);

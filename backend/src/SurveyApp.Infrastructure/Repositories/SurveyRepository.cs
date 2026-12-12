@@ -11,21 +11,24 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
     {
     }
 
-    public new async Task<List<Survey>> GetAllAsync()
+    public override async Task<List<Survey>> GetAllAsync()
     {
         return await _context.Surveys
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
             .ToListAsync();
     }
 
-    public new async Task<(List<Survey> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
+    public override async Task<(List<Survey> Items, int TotalCount)> GetPagedAsync(int page, int pageSize)
     {
-        var query = _context.Surveys
+        var totalCount = await _context.Surveys.CountAsync();
+        var items = await _context.Surveys
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
-            .Include(s => s.Assignments).ThenInclude(a => a.User);
-        var totalCount = await query.CountAsync();
-        var items = await query
+            .Include(s => s.Assignments).ThenInclude(a => a.User)
             .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
@@ -33,17 +36,10 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
         return (items, totalCount);
     }
 
-    public new async Task<Survey?> GetByIdAsync(Guid id)
+    public override async Task<Survey?> GetByIdAsync(Guid id)
     {
         return await _context.Surveys
-            .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
-            .Include(s => s.Assignments).ThenInclude(a => a.User)
-            .FirstOrDefaultAsync(s => s.Id == id);
-    }
-
-    public async Task<Survey?> GetByIdWithResponsesAsync(Guid id)
-    {
-        return await _context.Surveys
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
             .FirstOrDefaultAsync(s => s.Id == id);
@@ -52,6 +48,8 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
     public async Task<Survey?> GetByIdForFillingAsync(Guid id)
     {
         return await _context.Surveys
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question).ThenInclude(q => q.AnswerTemplate).ThenInclude(at => at!.Options)
             .FirstOrDefaultAsync(s => s.Id == id);
     }
@@ -79,21 +77,33 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
     public async Task<List<Survey>> GetAllForUserAsync(Guid userId)
     {
         return await _context.Surveys
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
             .Where(s => s.OwnerId == userId)
             .ToListAsync();
     }
 
+    public async Task<List<Survey>> GetOwnedByUserAsync(Guid userId)
+    {
+        return await _context.Surveys
+            .AsSplitQuery()
+            .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
+            .Include(s => s.Assignments)
+            .Where(s => s.OwnerId == userId)
+            .ToListAsync();
+    }
+
     public async Task<(List<Survey> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize)
     {
-        var query = _context.Surveys
+        var baseQuery = _context.Surveys.Where(s => s.OwnerId == userId);
+        var totalCount = await baseQuery.CountAsync();
+        var items = await baseQuery
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
-            .Where(s => s.OwnerId == userId);
-
-        var totalCount = await query.CountAsync();
-        var items = await query
             .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)

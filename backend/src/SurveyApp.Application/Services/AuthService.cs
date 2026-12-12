@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using System.Text;
 using SurveyApp.Application.DTOs.Auth;
+using SurveyApp.Application.Exceptions;
 using SurveyApp.Application.Interfaces;
 using SurveyApp.Core.Entities;
 using SurveyApp.Core.Interfaces;
@@ -10,11 +12,14 @@ public class AuthService
 {
     private const int MaxFailedLoginAttempts = 5;
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan RefreshReuseGracePeriod = TimeSpan.FromSeconds(5);
+    private const string DummyPasswordHash = "$2a$11$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
     private readonly IUserRepository _userRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly int _refreshTokenExpiryDays;
 
     public AuthService(
@@ -22,57 +27,69 @@ public class AuthService
         IRefreshTokenRepository refreshTokenRepository,
         IPasswordHasher passwordHasher,
         IJwtTokenGenerator jwtTokenGenerator,
+        IUnitOfWork unitOfWork,
         int refreshTokenExpiryDays)
     {
         _userRepository = userRepository;
         _refreshTokenRepository = refreshTokenRepository;
         _passwordHasher = passwordHasher;
         _jwtTokenGenerator = jwtTokenGenerator;
+        _unitOfWork = unitOfWork;
         _refreshTokenExpiryDays = refreshTokenExpiryDays;
     }
 
-    public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
+    public async Task<AuthTokenResult> RegisterAsync(RegisterRequest request)
     {
-        var existingUser = await _userRepository.GetByEmailAsync(request.Email);
+        var normalizedEmail = NormalizeEmail(request.Email);
+        var existingUser = await _userRepository.GetByEmailAsync(normalizedEmail);
         if (existingUser is not null)
-            throw new InvalidOperationException("Bu email adresi zaten kayıtlı.");
+            throw new ConflictException("Bu email adresi zaten kayıtlı.");
 
         var user = new User
         {
             Id = Guid.NewGuid(),
-            Email = request.Email,
+            Email = normalizedEmail,
             PasswordHash = _passwordHasher.Hash(request.Password)
         };
 
-        await _userRepository.AddAsync(user);
-        await _userRepository.SaveChangesAsync();
+        AuthTokenResult result = null!;
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            await _userRepository.AddAsync(user);
+            result = await StageAndSaveTokensAsync(user);
+        });
 
-        return await IssueTokensAsync(user);
+        return result;
     }
 
-    public async Task<AuthResponse> LoginAsync(LoginRequest request)
+    public async Task<AuthTokenResult> LoginAsync(LoginRequest request)
     {
-        var user = await _userRepository.GetByEmailAsync(request.Email);
+        var normalizedEmail = NormalizeEmail(request.Email);
+        var user = await _userRepository.GetByEmailAsync(normalizedEmail);
 
         if (user is not null && user.LockedUntil is not null && user.LockedUntil > DateTime.UtcNow)
-            throw new UnauthorizedAccessException("Çok sayıda başarısız giriş denemesi nedeniyle hesabınız geçici olarak kilitlendi. Lütfen daha sonra tekrar deneyin.");
+            throw new UnauthorizedException("Çok sayıda başarısız giriş denemesi nedeniyle hesabınız geçici olarak kilitlendi. Lütfen daha sonra tekrar deneyin.");
 
-        if (user is null || !_passwordHasher.Verify(request.Password, user.PasswordHash))
+        var passwordValid = user is not null
+            ? _passwordHasher.Verify(request.Password, user.PasswordHash)
+            : _passwordHasher.Verify(request.Password, DummyPasswordHash) && false;
+
+        if (user is null || !passwordValid)
         {
             if (user is not null)
                 await RegisterFailedLoginAsync(user);
 
-            throw new UnauthorizedAccessException("Email veya şifre hatalı.");
+            throw new UnauthorizedException("Email veya şifre hatalı.");
         }
 
         if (user.FailedLoginAttempts > 0 || user.LockedUntil is not null)
         {
             user.FailedLoginAttempts = 0;
             user.LockedUntil = null;
-            await _userRepository.SaveChangesAsync();
         }
 
-        return await IssueTokensAsync(user);
+        await _refreshTokenRepository.DeleteExpiredForUserAsync(user.Id, DateTime.UtcNow);
+        return await StageAndSaveTokensAsync(user);
     }
 
     private async Task RegisterFailedLoginAsync(User user)
@@ -84,68 +101,119 @@ public class AuthService
             user.FailedLoginAttempts = 0;
         }
 
-        await _userRepository.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync();
     }
 
-    public async Task<AuthResponse> RefreshAsync(RefreshRequest request)
+    public async Task<AuthTokenResult> RefreshAsync(string rawRefreshToken)
     {
-        var existingToken = await _refreshTokenRepository.GetByTokenAsync(request.RefreshToken);
-        if (existingToken is null || existingToken.RevokedAt is not null || existingToken.ExpiresAt <= DateTime.UtcNow)
-            throw new UnauthorizedAccessException("Refresh token geçersiz veya süresi dolmuş.");
+        if (string.IsNullOrWhiteSpace(rawRefreshToken))
+            throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
 
-        existingToken.RevokedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        var tokenHash = HashToken(rawRefreshToken);
+        var existingToken = await _refreshTokenRepository.GetByTokenAsync(tokenHash);
+
+        if (existingToken is null)
+            throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
+
+        if (existingToken.RevokedAt is not null)
+        {
+            if (now - existingToken.RevokedAt.Value > RefreshReuseGracePeriod)
+            {
+                await _refreshTokenRepository.RevokeAllForUserAsync(existingToken.UserId);
+                await _unitOfWork.SaveChangesAsync();
+            }
+
+            throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
+        }
+
+        if (existingToken.ExpiresAt <= now)
+            throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
 
         var user = await _userRepository.GetByIdAsync(existingToken.UserId)
-            ?? throw new UnauthorizedAccessException("Refresh token geçersiz veya süresi dolmuş.");
+            ?? throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
 
-        return await IssueTokensAsync(user);
+        if (user.LockedUntil is not null && user.LockedUntil > now)
+            throw new UnauthorizedException("Hesabınız geçici olarak kilitlenmiştir.");
+
+        AuthTokenResult result = null!;
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            var claimed = await _refreshTokenRepository.TryRevokeAsync(existingToken.Id, now);
+            if (!claimed)
+                throw new UnauthorizedException("Refresh token geçersiz veya süresi dolmuş.");
+
+            await _refreshTokenRepository.DeleteExpiredForUserAsync(user.Id, now);
+            result = await StageAndSaveTokensAsync(user);
+        });
+
+        return result;
     }
 
-    public async Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
+    public async Task<AuthTokenResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
     {
         var user = await _userRepository.GetByIdAsync(userId)
-            ?? throw new KeyNotFoundException("Kullanıcı bulunamadı.");
+            ?? throw new NotFoundException("Kullanıcı bulunamadı.");
 
         if (!_passwordHasher.Verify(request.CurrentPassword, user.PasswordHash))
-            throw new UnauthorizedAccessException("Mevcut şifre hatalı.");
+            throw new BadRequestException("Mevcut şifre hatalı.");
 
-        user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
-        await _refreshTokenRepository.RevokeAllForUserAsync(userId);
-        await _userRepository.SaveChangesAsync();
+        AuthTokenResult result = null!;
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
+            await _refreshTokenRepository.RevokeAllForUserAsync(userId);
+            await _refreshTokenRepository.DeleteExpiredForUserAsync(userId, DateTime.UtcNow);
+            result = await StageAndSaveTokensAsync(user);
+        });
+
+        return result;
     }
 
-    public async Task LogoutAsync(string refreshToken)
+    public async Task LogoutAsync(string? rawRefreshToken)
     {
-        var existingToken = await _refreshTokenRepository.GetByTokenAsync(refreshToken);
+        if (string.IsNullOrWhiteSpace(rawRefreshToken))
+            return;
+
+        var tokenHash = HashToken(rawRefreshToken);
+        var existingToken = await _refreshTokenRepository.GetByTokenAsync(tokenHash);
         if (existingToken is null || existingToken.RevokedAt is not null)
             return;
 
-        existingToken.RevokedAt = DateTime.UtcNow;
-        await _refreshTokenRepository.SaveChangesAsync();
+        await _refreshTokenRepository.TryRevokeAsync(existingToken.Id, DateTime.UtcNow);
     }
 
-    private async Task<AuthResponse> IssueTokensAsync(User user)
+    private async Task<AuthTokenResult> StageAndSaveTokensAsync(User user)
     {
         var accessToken = _jwtTokenGenerator.GenerateToken(user);
+        var rawRefreshToken = GenerateSecureToken();
 
         var refreshToken = new RefreshToken
         {
             Id = Guid.NewGuid(),
-            Token = GenerateSecureToken(),
+            Token = HashToken(rawRefreshToken),
             UserId = user.Id,
             ExpiresAt = DateTime.UtcNow.AddDays(_refreshTokenExpiryDays)
         };
 
         await _refreshTokenRepository.AddAsync(refreshToken);
-        await _refreshTokenRepository.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync();
 
-        return new AuthResponse
+        return new AuthTokenResult
         {
             Token = accessToken,
-            RefreshToken = refreshToken.Token,
+            RefreshToken = rawRefreshToken,
             Email = user.Email,
             IsAdmin = user.IsAdmin
         };
+    }
+
+    private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
+    public static string HashToken(string rawToken)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
+        return Convert.ToHexString(bytes);
     }
 
     private static string GenerateSecureToken()

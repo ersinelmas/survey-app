@@ -35,7 +35,7 @@ export interface CreateSurveyRequest {
     assignedUserIds: string[];
 }
 
-export interface UpdateSurveyRequest extends CreateSurveyRequest { }
+export type UpdateSurveyRequest = CreateSurveyRequest;
 
 export interface UserCompletion {
     userId: string;
@@ -55,6 +55,7 @@ export interface SurveyReport {
     title: string;
     totalAssigned: number;
     totalCompleted: number;
+    totalRespondents: number;
     completedByUsers: UserCompletion[];
     pendingUsers: UserCompletion[];
     questionSummaries: QuestionResponseSummary[];

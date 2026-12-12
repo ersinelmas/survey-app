@@ -2,20 +2,46 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using SurveyApp.Api.Filters;
+using SurveyApp.Api.Health;
 using SurveyApp.Application.Interfaces;
-using SurveyApp.Infrastructure.Data;
-using SurveyApp.Infrastructure.Services;
 using SurveyApp.Application.Services;
 using SurveyApp.Core.Interfaces;
+using SurveyApp.Infrastructure.Data;
 using SurveyApp.Infrastructure.Repositories;
-using FluentValidation;
-using FluentValidation.AspNetCore;
+using SurveyApp.Infrastructure.Services;
+using IPNetwork = System.Net.IPNetwork;
+using AspNetIPNetwork = Microsoft.AspNetCore.HttpOverrides.IPNetwork;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Validate JWT configuration at startup (fail-fast)
+var jwtKey = builder.Configuration["Jwt:Key"];
+var jwtIssuer = builder.Configuration["Jwt:Issuer"];
+var jwtAudience = builder.Configuration["Jwt:Audience"];
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+{
+    throw new InvalidOperationException("Jwt:Key konfigürasyonu eksik veya 32 bayttan kısa.");
+}
+if (string.IsNullOrWhiteSpace(jwtIssuer) || string.IsNullOrWhiteSpace(jwtAudience))
+{
+    throw new InvalidOperationException("Jwt:Issuer ve Jwt:Audience konfigürasyonu eksik.");
+}
+if (!int.TryParse(builder.Configuration["Jwt:ExpiryMinutes"], out var jwtExpiryMinutes) || jwtExpiryMinutes <= 0)
+{
+    throw new InvalidOperationException("Jwt:ExpiryMinutes geçerli bir pozitif tam sayı olmalıdır.");
+}
+if (!int.TryParse(builder.Configuration["Jwt:RefreshTokenExpiryDays"], out var refreshTokenExpiryDays) || refreshTokenExpiryDays <= 0)
+{
+    throw new InvalidOperationException("Jwt:RefreshTokenExpiryDays geçerli bir pozitif tam sayı olmalıdır.");
+}
 
 // https://www.cloudflare.com/ips/ - only these ranges are trusted to set CF-Connecting-IP
 var cloudflareRanges = new[]
@@ -38,19 +64,45 @@ string GetClientIp(HttpContext context)
 
     if (requestFromCloudflare)
     {
-        var headerIp = context.Request.Headers["CF-Connecting-IP"].FirstOrDefault();
-        if (!string.IsNullOrEmpty(headerIp))
-            return headerIp;
+        var headerIp = context.Request.Headers["CF-Connecting-IP"].FirstOrDefault()?.Trim();
+        if (!string.IsNullOrEmpty(headerIp) && IPAddress.TryParse(headerIp, out var parsedIp))
+            return parsedIp.ToString();
     }
 
     return remoteIp?.ToString() ?? "unknown";
 }
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+
+    // Trust local host reverse proxy (Caddy) and Docker bridge subnets
+    options.KnownNetworks.Add(new AspNetIPNetwork(IPAddress.Parse("127.0.0.0"), 8));
+    options.KnownNetworks.Add(new AspNetIPNetwork(IPAddress.IPv6Loopback, 128));
+    options.KnownNetworks.Add(new AspNetIPNetwork(IPAddress.Parse("10.0.0.0"), 8));
+    options.KnownNetworks.Add(new AspNetIPNetwork(IPAddress.Parse("172.16.0.0"), 12));
+    options.KnownNetworks.Add(new AspNetIPNetwork(IPAddress.Parse("192.168.0.0"), 16));
+});
+
+var dpKeyPath = builder.Configuration["DataProtection:KeyPath"];
+if (!string.IsNullOrWhiteSpace(dpKeyPath))
+{
+    builder.Services.AddDataProtection()
+        .PersistKeysToFileSystem(new DirectoryInfo(dpKeyPath))
+        .SetApplicationName("SurveyApp");
+}
+
 // Add services to the container.
-builder.Services.AddControllers()
+builder.Services.AddControllers(options =>
+    {
+        options.Filters.Add<ValidationActionFilter>();
+    })
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-builder.Services.AddFluentValidationAutoValidation();
 builder.Services.AddValidatorsFromAssemblyContaining<SurveyApp.Application.Validators.CreateAnswerTemplateRequestValidator>();
+
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
 if (allowedOrigins is null || allowedOrigins.Length == 0)
 {
@@ -62,14 +114,20 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowFrontend", policy =>
     {
         policy.WithOrigins(allowedOrigins)
-              .AllowAnyHeader()
-              .AllowAnyMethod();
+              .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+              .WithHeaders("Authorization", "Content-Type")
+              .AllowCredentials();
     });
 });
+
 builder.Services.AddDbContext<SurveyDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("postgresql");
+
 // Custom services
+builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -79,7 +137,8 @@ builder.Services.AddScoped<AuthService>(sp => new AuthService(
     sp.GetRequiredService<IRefreshTokenRepository>(),
     sp.GetRequiredService<IPasswordHasher>(),
     sp.GetRequiredService<IJwtTokenGenerator>(),
-    int.Parse(builder.Configuration["Jwt:RefreshTokenExpiryDays"]!)));
+    sp.GetRequiredService<IUnitOfWork>(),
+    refreshTokenExpiryDays));
 builder.Services.AddScoped<IAnswerTemplateRepository, AnswerTemplateRepository>();
 builder.Services.AddScoped<AnswerTemplateService>();
 builder.Services.AddScoped<IQuestionRepository, QuestionRepository>();
@@ -90,6 +149,7 @@ builder.Services.AddScoped<ISurveyAssignmentRepository, SurveyAssignmentReposito
 builder.Services.AddScoped<ISurveyResponseRepository, SurveyResponseRepository>();
 builder.Services.AddScoped<SurveyFillingService>();
 builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<UserService>();
 
 // JWT Authentication
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -101,10 +161,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-            ValidAudience = builder.Configuration["Jwt:Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
+            ClockSkew = TimeSpan.FromSeconds(30),
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
     });
 
@@ -131,6 +191,27 @@ builder.Services.AddRateLimiter(options =>
         RateLimitPartition.GetFixedWindowLimiter(GetClientIp(context), _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+        }));
+
+    options.AddPolicy("auth-token", context =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(context), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromMinutes(1),
+        }));
+
+    options.AddPolicy("public-submit", context =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(context), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+        }));
+
+    options.AddPolicy("search", context =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(context), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30,
             Window = TimeSpan.FromMinutes(1),
         }));
 });
@@ -166,6 +247,8 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -181,8 +264,6 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
-
 app.UseCors("AllowFrontend");
 
 app.UseRateLimiter();
@@ -190,9 +271,10 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapHealthChecks("/health").AllowAnonymous().DisableRateLimiting();
 app.MapControllers();
 
-// Seed admin users
+// Seed admin user
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<SurveyDbContext>();
@@ -202,10 +284,10 @@ using (var scope = app.Services.CreateScope())
 
     void SeedAdmin(string configSection, bool required)
     {
-        var email = builder.Configuration[$"{configSection}:Email"];
+        var rawEmail = builder.Configuration[$"{configSection}:Email"];
         var password = builder.Configuration[$"{configSection}:Password"];
 
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        if (string.IsNullOrWhiteSpace(rawEmail) || string.IsNullOrWhiteSpace(password))
         {
             if (required)
             {
@@ -216,7 +298,8 @@ using (var scope = app.Services.CreateScope())
             return;
         }
 
-        if (context.Users.Any(u => u.Email == email))
+        var email = rawEmail.Trim().ToLowerInvariant();
+        if (context.Users.Any(u => u.Email.ToLower() == email))
             return;
 
         var admin = new SurveyApp.Core.Entities.User

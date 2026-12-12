@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { extractErrorMessage } from '../api/errorHelper';
-import { useSnackbar } from '../context/SnackbarContext';
+import { useSnackbar } from '../context/useSnackbar';
 import type { PagedResult } from '../types/common';
 
 interface UseCrudPageOptions<T> {
@@ -18,46 +18,107 @@ export function useCrudPage<T>({
 }: UseCrudPageOptions<T>) {
     const { showError } = useSnackbar();
     const [items, setItems] = useState<T[]>([]);
-    const [page, setPage] = useState(1);
+    const [loading, setLoading] = useState(true);
+    const [page, setPageState] = useState(1);
     const [pageSize, setPageSize] = useState(initialPageSize);
     const [totalCount, setTotalCount] = useState(0);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
+    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+    const [deleting, setDeleting] = useState(false);
+    const requestSeqRef = useRef(0);
+
+    const loadPage = useCallback(
+        async (targetPage: number, targetPageSize: number) => {
+            const seq = ++requestSeqRef.current;
+            setLoading(true);
+            try {
+                const data = await fetchPage(targetPage, targetPageSize);
+                if (seq !== requestSeqRef.current) return;
+                setItems(data.items);
+                setTotalCount(data.totalCount);
+            } catch (err) {
+                if (seq !== requestSeqRef.current) return;
+                showError(extractErrorMessage(err));
+            } finally {
+                if (seq === requestSeqRef.current) {
+                    setLoading(false);
+                }
+            }
+        },
+        [fetchPage, showError]
+    );
 
     const reload = useCallback(async () => {
-        try {
-            const data = await fetchPage(page, pageSize);
-            setItems(data.items);
-            setTotalCount(data.totalCount);
-        } catch (err) {
-            showError(extractErrorMessage(err));
-        }
-    }, [fetchPage, page, pageSize, showError]);
+        await loadPage(page, pageSize);
+    }, [loadPage, page, pageSize]);
 
     useEffect(() => {
-        reload();
-    }, [reload]);
+        let active = true;
+        const seq = ++requestSeqRef.current;
 
-    const changePageSize = (newPageSize: number) => {
+        fetchPage(page, pageSize)
+            .then((data) => {
+                if (!active || seq !== requestSeqRef.current) return;
+                setItems(data.items);
+                setTotalCount(data.totalCount);
+            })
+            .catch((err) => {
+                if (!active || seq !== requestSeqRef.current) return;
+                showError(extractErrorMessage(err));
+            })
+            .finally(() => {
+                if (active && seq === requestSeqRef.current) {
+                    setLoading(false);
+                }
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [fetchPage, page, pageSize, showError]);
+
+    const setPage = useCallback((newPage: number) => {
+        setLoading(true);
+        setPageState(newPage);
+    }, []);
+
+    const changePageSize = useCallback((newPageSize: number) => {
+        setLoading(true);
         setPageSize(newPageSize);
-        setPage(1);
-    };
+        setPageState(1);
+    }, []);
 
-    const handleDelete = async (id: string) => {
-        if (!confirm(deleteConfirmMessage)) return;
+    const requestDelete = useCallback((id: string) => {
+        setConfirmDeleteId(id);
+    }, []);
+
+    const cancelDelete = useCallback(() => {
+        if (!deleting) {
+            setConfirmDeleteId(null);
+        }
+    }, [deleting]);
+
+    const confirmDelete = useCallback(async () => {
+        if (!confirmDeleteId || deleting) return;
+        setDeleting(true);
         try {
-            await remove(id);
+            await remove(confirmDeleteId);
+            setConfirmDeleteId(null);
             if (items.length === 1 && page > 1) {
-                setPage(page - 1);
+                setLoading(true);
+                setPageState(page - 1);
             } else {
-                await reload();
+                await loadPage(page, pageSize);
             }
         } catch (err) {
             showError(extractErrorMessage(err));
+        } finally {
+            setDeleting(false);
         }
-    };
+    }, [confirmDeleteId, deleting, items.length, loadPage, page, pageSize, remove, showError]);
 
     const runSave = async (action: () => Promise<void>) => {
         if (saving) return;
@@ -76,6 +137,7 @@ export function useCrudPage<T>({
 
     return {
         items,
+        loading,
         reload,
         page,
         setPage,
@@ -89,7 +151,12 @@ export function useCrudPage<T>({
         error,
         setError,
         saving,
-        handleDelete,
+        confirmDeleteId,
+        deleting,
+        deleteConfirmMessage,
+        requestDelete,
+        cancelDelete,
+        confirmDelete,
         runSave,
     };
 }

@@ -35,7 +35,7 @@ public class QuestionsController : ControllerBase
     [HttpGet("{id}")]
     public async Task<IActionResult> GetById(Guid id)
     {
-        var question = await _service.GetByIdAsync(id, User.GetUserId());
+        var question = await _service.GetByIdAsync(id, User.GetUserId(), User.IsAdmin());
         return Ok(question);
     }
 
@@ -63,7 +63,7 @@ public class QuestionsController : ControllerBase
     [HttpPost("{id}/duplicate")]
     public async Task<IActionResult> Duplicate(Guid id)
     {
-        var copy = await _service.DuplicateAsync(id, User.GetUserId());
+        var copy = await _service.DuplicateAsync(id, User.GetUserId(), User.IsAdmin());
         return CreatedAtAction(nameof(GetById), new { id = copy.Id }, copy);
     }
 

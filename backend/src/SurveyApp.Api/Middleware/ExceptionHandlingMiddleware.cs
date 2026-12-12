@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SurveyApp.Application.Exceptions;
 
 namespace SurveyApp.Api.Middleware;
@@ -31,28 +32,39 @@ public class ExceptionHandlingMiddleware
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
-        var statusCode = exception switch
+        if (context.Response.HasStarted)
+            return Task.CompletedTask;
+
+        var (statusCode, message) = exception switch
         {
-            KeyNotFoundException => HttpStatusCode.NotFound,
-            InvalidOperationException => HttpStatusCode.Conflict,
-            ArgumentException => HttpStatusCode.BadRequest,
-            UnauthorizedAccessException => HttpStatusCode.Unauthorized,
-            ForbiddenAccessException => HttpStatusCode.Forbidden,
-            DbUpdateException => HttpStatusCode.Conflict,
-            _ => HttpStatusCode.InternalServerError
+            BadRequestException => (HttpStatusCode.BadRequest, exception.Message),
+            UnauthorizedException => (HttpStatusCode.Unauthorized, exception.Message),
+            ForbiddenAccessException => (HttpStatusCode.Forbidden, exception.Message),
+            NotFoundException => (HttpStatusCode.NotFound, exception.Message),
+            ConflictException => (HttpStatusCode.Conflict, exception.Message),
+            DbUpdateException dbEx => MapDbUpdateException(dbEx),
+            _ => (HttpStatusCode.InternalServerError, "Sunucu tarafında beklenmeyen bir hata oluştu.")
         };
 
-        var message = exception switch
-        {
-            DbUpdateException => "Bu işlem mevcut bir kayıtla çakışıyor.",
-            _ when statusCode == HttpStatusCode.InternalServerError => "Sunucu tarafında beklenmeyen bir hata oluştu.",
-            _ => exception.Message
-        };
-
-        context.Response.ContentType = "application/json";
+        context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.StatusCode = (int)statusCode;
 
         var response = new { message };
         return context.Response.WriteAsync(JsonSerializer.Serialize(response));
+    }
+
+    private static (HttpStatusCode StatusCode, string Message) MapDbUpdateException(DbUpdateException exception)
+    {
+        if (exception.InnerException is PostgresException pgEx)
+        {
+            return pgEx.SqlState switch
+            {
+                PostgresErrorCodes.UniqueViolation => (HttpStatusCode.Conflict, "Bu kayıt zaten mevcut veya benzersizlik kuralıyla çakışıyor."),
+                PostgresErrorCodes.ForeignKeyViolation => (HttpStatusCode.Conflict, "Bu kayıt başka veriler tarafından kullanıldığı için işlem yapılamıyor."),
+                _ => (HttpStatusCode.InternalServerError, "Veritabanı işlemi sırasında beklenmeyen bir hata oluştu.")
+            };
+        }
+
+        return (HttpStatusCode.InternalServerError, "Veritabanı işlemi sırasında beklenmeyen bir hata oluştu.");
     }
 }

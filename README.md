@@ -6,51 +6,53 @@ Kullanıcıların kendi anket/soru/cevap şablonlarını oluşturup yönettiği 
 
 **[surveyapp.ersinelmas.com](https://surveyapp.ersinelmas.com)**
 
-`/register` sayfasından kendi hesabınızı oluşturup kendi anket/soru/şablonlarınızı oluşturabilir, anketlerinizi atayabilir ya da herkese açık link ile paylaşabilirsiniz. Platform yönetimi yetkisine (`IsAdmin`) sahip bir hesap sistemde mevcuttur ancak bilgileri artık herkese açık paylaşılmamaktadır.
+`/register` sayfasından kendi hesabınızı oluşturup kendi anket/soru/şablonlarınızı oluşturabilir, anketlerinizi atayabilir ya da herkese açık link ile paylaşabilirsiniz. Platform yönetimi yetkisine (`IsAdmin`) sahip bir hesap sistemde mevcuttur ancak bilgileri paylaşılmamaktadır.
 
 ## Kullanılan Teknolojiler
 
 **Backend**
 - .NET 8 Web API, Clean Architecture (Core / Application / Infrastructure / API katmanları)
 - Entity Framework Core 8 (Code-First, Migrations)
-- PostgreSQL (Docker ile çalıştırılır)
-- JWT tabanlı kimlik doğrulama (access + refresh token, rotation ile), sahiplik bazlı yetkilendirme (`OwnerId` + platform yönetimi için `IsAdmin` bayrağı)
-- BCrypt ile şifre hashleme
-- Built-in rate limiting (auth endpoint'lerinde brute-force/spam koruması)
+- PostgreSQL 16 (Docker ile çalıştırılır)
+- JWT tabanlı kimlik doğrulama (15 dk access token bellekte + `HttpOnly; Secure; SameSite=Lax` cookie içinde SHA-256 hash'li refresh token, rotation ve reuse detection ile), sahiplik bazlı yetkilendirme (`OwnerId` + platform yönetimi için `IsAdmin` bayrağı)
+- BCrypt ile şifre hashleme (minimum 8 karakter, 5 başarısız denemede 15 dk lockout)
+- Built-in rate limiting (`CF-Connecting-IP` + `ForwardedHeaders` doğrulamalı; auth, token yenileme, public anket gönderimi ve kullanıcı arama endpoint'lerinde ayrı limitler)
+- FluentValidation (12.x `ValidationActionFilter` ile)
 - xUnit + Moq ile unit testler
 
 **Frontend**
-- React 18 + TypeScript (Vite)
-- Material-UI (MUI), özel bir görsel kimlik (tema/tipografi)
-- React Router (routing, korumalı route'lar)
-- Axios (JWT interceptor'lı, otomatik token yenileme)
-- Context API (auth state yönetimi)
+- React 19 + TypeScript (`strict: true`, Vite 8 code-splitting)
+- Material-UI (MUI), özel görsel kimlik (tema/tipografi)
+- React Router 7 (lazy route yükleme, korumalı route'lar, `?redirect=` desteği)
+- Axios (`withCredentials: true`, otomatik sessiz token yenileme, `BroadcastChannel` ile çoklu sekme senkronizasyonu)
+- Context API (`AuthContext`, memoize `SnackbarContext`) + `ErrorBoundary`
 
 **Deployment**
-- Docker (backend + Postgres), Oracle Cloud
-- Cloudflare Pages (frontend), Cloudflare (DNS, HTTPS, reverse proxy)
-- GitHub Actions ile otomatik deploy (`main`'e push'ta backend ve frontend otomatik güncellenir)
+- Docker (backend + Postgres, 1 GB RAM bellek limitleri, `/health` check, DataProtection key kalıcılığı) + Caddy (otomatik HTTPS reverse proxy) — Oracle Cloud
+- Cloudflare Workers Static Assets (frontend + `_headers` CSP), Cloudflare (DNS, Full Strict HTTPS, proxy)
+- GitHub Actions: Backend (`test` → GHCR'a imaj push → Oracle VM'e SSH ile `docker compose pull && up -d --no-build` + healthcheck) ve Frontend (`lint` + `build` CI)
 
 ## Mimari Kararlar
 
-- **Clean Architecture**: Core katmanı hiçbir şeye bağımlı değil (sadece entity ve interface'ler). Application katmanı use-case'leri ve DTO'ları içerir, framework/veritabanı detaylarından habersizdir. Infrastructure, EF Core ve dış servis implementasyonlarını barındırır. API katmanı en dışta, controller'lar ve DI konfigürasyonu burada.
-- **Repository Pattern**: Her domain nesnesi (User, Survey, Question, AnswerTemplate) için ayrı bir repository interface'i (Core) ve implementasyonu (Infrastructure) var. Application katmanı sadece interface'lerle konuşuyor.
-- **DTO ayrımı**: Her CRUD işlemi için ayrı request/response DTO'ları kullanıldı (örn. `CreateXRequest`, `UpdateXRequest`, `XDto`), entity'ler API sınırının dışına hiç çıkmıyor.
-- **Veri bütünlüğü**: Kullanılan bir soru veya cevap şablonu silinemez (referential integrity kontrolü uygulama katmanında yapılıyor). Bir anketin kullanıcı ataması güncellenirken, daha önce tamamlanmış atamalar korunuyor, sadece fark eden kayıtlar eklenip/çıkarılıyor.
-- **Güvenlik**: JWT access token'lar 60 dakika geçerli; süresi dolunca frontend, refresh token ile sessizce yeni bir token alır (kullanıcı fark etmez), refresh token da geçersizse otomatik çıkış yapılır. Refresh token'lar rotation ile korunur (her kullanımda eskisi geçersiz kılınıp yenisi üretilir).
-- **Sahiplik modeli**: İçerik erişimi role değil, kullanıcı bazlı sahipliğe (`OwnerId`) dayanır — her kullanıcı kendi anket/soru/cevap şablonunu oluşturur, yalnızca kendi içeriğini ve sistemin sunduğu varsayılanları (`OwnerId = null`) görür. Bir varsayılanı değiştirmek isteyen kullanıcı onu "kendime kopyala" ile kendi hesabına klonlar, orijinali etkilemez. `IsAdmin` bayrağı içerik yetkisiyle değil, platform yönetimiyle (kullanıcı listesi, moderasyon amaçlı üçüncü taraf içeriğine müdahale) ilgilidir; tek bir admin hesabı `AdminSeed:*` ortam değişkenleriyle oluşturulur.
-- **Herkese açık anketler**: Bir anket sahibi, anketi atama yapmadan da bir link üzerinden herkese açabilir (`IsPublic`). Bu linkten doldurma üyelik gerektirmez; anket sahibi isterse "yanıtlamak için üyelik gerektir" seçeneğini açabilir. Üyeliksiz doldurmada mükerrer gönderim, tarayıcıya özel rastgele bir token ile iyi niyetli olarak sınırlandırılır (garanti değildir — bu, sektördeki benzer araçların da yaklaşımıdır).
+- **Clean Architecture**: Core katmanı hiçbir şeye bağımlı değil (sadece entity ve interface'ler). Application katmanı use-case'leri, validator'ları ve DTO'ları içerir, framework/veritabanı detaylarından habersizdir. Infrastructure, EF Core, `IUnitOfWork` ve dış servis implementasyonlarını barındırır. API katmanı en dışta, controller'lar, filter'lar ve DI konfigürasyonu burada.
+- **Repository Pattern & Unit of Work**: Her domain nesnesi (`User`, `Survey`, `Question`, `AnswerTemplate`, `SurveyAssignment`, `SurveyResponse`, `RefreshToken`) için ayrı repository interface'i (Core) ve implementasyonu (Infrastructure) var; çok adımlı işlemler `IUnitOfWork` transaction'ları içinde yürütülür.
+- **Veri bütünlüğü**: Kullanılan bir soru, cevap şablonu veya geçmiş yanıtı bulunan soru silinemez/bozulamaz. Bir anketin kullanıcı ataması güncellenirken, daha önce tamamlanmış atamalar korunur.
+- **Güvenlik**: JWT access token'lar 15 dakika geçerli ve tarayıcı belleğinde tutulur; sayfa yenilendiğinde veya süresi dolduğunda tarayıcı `HttpOnly` refresh cookie üzerinden sessizce yeni access token alır. Refresh token'lar veritabanında SHA-256 hash'li tutulur ve rotation + reuse detection ile korunur.
+- **Sahiplik ve Hesap Yönetimi**: İçerik erişimi kullanıcı bazlı sahipliğe (`OwnerId`) dayanır; varsayılanlar (`OwnerId = null`) "kendime kopyala" ile klonlanır. Kullanıcılar `/profile` sayfasından şifre değiştirebilir, tüm verilerini JSON olarak dışa aktarabilir ve hesaplarını kalıcı olarak silebilir (başka kullanıcıların anketlerine verdikleri yanıtlar `SubmissionId` korunarak anonimleştirilir).
+- **Soru Tipleri & Herkese Açık Anketler**: Tekli seçim (`SingleChoice`), çoktan seçmeli (`MultipleChoice`, 2–10 şık şablonlarıyla) ve serbest metin (`FreeText`) soruları desteklenir. Herkese açık anketlerde (`IsPublic`) üyeliksiz katılım veya zorunlu üyelik seçilebilir.
 
 ## Kurulum ve Çalıştırma (Local Geliştirme)
 
 ### Gereksinimler
 - .NET 8 SDK
-- Node.js 18+
+- Node.js 20+
 - Docker Desktop
 
 ### 1. Veritabanını başlat
 ```bash
-docker compose up -d
+cp .env.example .env
+# .env içindeki POSTGRES_PASSWORD değerini doldurun (veya sadece postgres container'ını başlatın)
+docker compose up -d postgres
 ```
 
 ### 2. Backend secrets'ını ayarla
@@ -70,8 +72,6 @@ dotnet run
 ```
 Backend `http://localhost:5092` üzerinde ayağa kalkar. Swagger arayüzü: `http://localhost:5092/swagger`
 
-Uygulama ilk açılışta, `AdminSeed:Email` (appsettings.json, varsayılan `admin@surveyapp.com`) ve `AdminSeed:Password` (user secrets) ile otomatik bir admin kullanıcı oluşturur.
-
 ### 4. Frontend'i çalıştır
 ```bash
 cd frontend
@@ -80,45 +80,42 @@ npm run dev
 ```
 Frontend `http://localhost:5173` üzerinde ayağa kalkar.
 
-### Testleri çalıştırma
+### Testleri ve Kontrolleri Çalıştırma
 ```bash
-cd backend
-dotnet test tests/SurveyApp.Application.Tests/SurveyApp.Application.Tests.csproj
+# Backend unit testleri
+dotnet test backend/tests/SurveyApp.Application.Tests/SurveyApp.Application.Tests.csproj
+
+# Frontend lint ve build
+npm --prefix frontend run lint
+npm --prefix frontend run build
 ```
-
-## Kullanım Akışı
-
-1. Kullanıcı önce **Cevap Şablonları** (şık kalıpları, 2-4 şık) tanımlar — kendi şablonunu oluşturabilir veya sistemin sunduğu varsayılanlardan birini "kendime kopyala" ile alıp özelleştirebilir.
-2. Ardından **Sorular**, bir cevap şablonuna bağlanarak oluşturulur (aynı şekilde kendi sorusu veya kopyalanmış bir varsayılan).
-3. **Anketler**, sorulardan seçilerek oluşturulur (tarih aralığı ve aktif/pasif durumu ile). İki dağıtım yolu vardır:
-   - **Atama**: belirli kullanıcılar seçilip ankete atanır, onlar `/my-surveys` üzerinden aktif anketlerini görüp doldurur.
-   - **Herkese açık link**: anket sahibi "herkese açık link ile paylaş"ı açar, oluşan linki (`/public/surveys/{id}`) paylaşır; üyelik gerekmez (sahibi isterse zorunlu tutabilir).
-4. Anket sahibi, her anket için doldurma oranını ve soru bazında cevap dağılımını raporlama ekranından izler (herkese açık anketlerde cevaplayan kişi giriş yapmamışsa "Anonim" olarak görünür).
 
 ## Proje Yapısı
 
 ```
 backend/
   src/
-    SurveyApp.Core/            → Entity'ler, repository interface'leri
-    SurveyApp.Application/     → DTO'lar, servisler (use-case'ler)
-    SurveyApp.Infrastructure/  → EF Core, repository implementasyonları, JWT/hash servisleri
-    SurveyApp.Api/             → Controller'lar, DI konfigürasyonu, Program.cs
+    SurveyApp.Core/            → Entity'ler, enum'lar, repository ve UoW interface'leri
+    SurveyApp.Application/     → DTO'lar, validator'lar, servisler (use-case'ler), exception'lar
+    SurveyApp.Infrastructure/  → EF Core, repository'ler, migration'lar, JWT/hash servisleri
+    SurveyApp.Api/             → Controller'lar, middleware'ler, filter'lar, Program.cs
   tests/
     SurveyApp.Application.Tests/ → xUnit + Moq unit testleri
 frontend/
+  public/                      → Statik varlıklar ve Cloudflare _headers (CSP)
   src/
-    api/         → axios instance ve endpoint çağrıları
-    components/  → paylaşılan UI parçaları (Layout, ProtectedRoute)
-    context/     → AuthContext, SnackbarContext (giriş durumu, bildirimler)
+    api/         → axios instance (cookie refresh + bellek içi token) ve endpoint çağrıları
+    components/  → paylaşılan UI parçaları (Layout, ProtectedRoute, ErrorBoundary, ConfirmDialog, vb.)
+    context/     → AuthContext, SnackbarContext ve hook'ları
     hooks/       → paylaşılan custom hook'lar (useCrudPage)
-    pages/       → her route'un sayfa component'i
+    pages/       → lazy-loaded sayfa component'leri
     types/       → backend DTO'larının TypeScript karşılıkları
+    utils/       → tarih, redirect güvenliği ve form yardımcıları
+scripts/
+  backup-postgres.sh           → Otomatik günlük PostgreSQL yedekleme scripti
 ```
 
-## Bilinen Sınırlamalar / Zaman Kısıtı Nedeniyle Basit Tutulan Noktalar
+## Bilinen Sınırlamalar
 
-- Hesap silme akışı henüz eklenmedi (KVKK "unutulma hakkı" için planlanıyor).
-- Anket raporlama ekranında filtreleme/arama eklenmedi, temel istatistiklerle sınırlı tutuldu. Ayrıca herkese açık anketlerde tamamlanma oranı özeti (halka/sayaç) sadece atama bazlı katılımcıları sayar; anonim/üyeliksiz cevaplar soru bazlı dökümde görünür ama üstteki özet sayılara yansımaz.
-- Cevap şablonlarında şık sayısı 2-4 ile sınırlı ve tek soru tipi (tek seçim) desteklenir; serbest metin, çoklu seçim, ölçek gibi soru tipleri planlanıyor.
-- Admin kullanıcı yönetimi (tam liste dışında ekleme/silme) ayrı bir ekran olarak sunulmadı; kullanıcılar `/register` üzerinden kendileri kayıt oluyor. Anket ataması için kullanıcı seçimi, tüm kullanıcı dizinini ifşa etmemek adına en az 3 karakterlik email araması (`/api/users/search`, en fazla 10 sonuç) üzerinden yapılır; tam liste (`/api/users`) sadece platform admin'e açıktır.
+- Anket raporlama ekranında yanıtlar soru bazında listelenir; gelişmiş arama/filtreleme ve CSV/Excel dışa aktarma henüz eklenmedi.
+- Üyeliksiz herkese açık anketlerde mükerrer gönderim tarayıcıya özel rastgele bir `respondentToken` ile sınırlandırılır (farklı tarayıcı/gizli sekmeden tekrar gönderime karşı mutlak garanti değildir).

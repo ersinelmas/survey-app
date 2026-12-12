@@ -8,6 +8,7 @@ public class DeleteAccountRequestValidator : AbstractValidator<DeleteAccountRequ
     public DeleteAccountRequestValidator()
     {
         RuleFor(x => x.Password)
-            .NotEmpty().WithMessage("Şifre boş olamaz.");
+            .NotEmpty().WithMessage("Şifre boş olamaz.")
+            .MaximumLength(128).WithMessage("Şifre en fazla 128 karakter olmalıdır.");
     }
 }

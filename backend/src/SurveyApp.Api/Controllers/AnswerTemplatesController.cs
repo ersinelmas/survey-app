@@ -35,15 +35,8 @@ public class AnswerTemplatesController : ControllerBase
     [HttpGet("{id}")]
     public async Task<IActionResult> GetById(Guid id)
     {
-        try
-        {
-            var template = await _service.GetByIdAsync(id, User.GetUserId());
-            return Ok(template);
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(new { message = ex.Message });
-        }
+        var template = await _service.GetByIdAsync(id, User.GetUserId(), User.IsAdmin());
+        return Ok(template);
     }
 
     [HttpPost]
@@ -70,7 +63,7 @@ public class AnswerTemplatesController : ControllerBase
     [HttpPost("{id}/duplicate")]
     public async Task<IActionResult> Duplicate(Guid id)
     {
-        var copy = await _service.DuplicateAsync(id, User.GetUserId());
+        var copy = await _service.DuplicateAsync(id, User.GetUserId(), User.IsAdmin());
         return CreatedAtAction(nameof(GetById), new { id = copy.Id }, copy);
     }
 

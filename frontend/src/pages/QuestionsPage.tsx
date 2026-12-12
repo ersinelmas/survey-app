@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import {
     Box, Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
     Paper, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, TextField,
-    Typography, MenuItem, TablePagination, Chip,
+    Typography, MenuItem, TablePagination, Chip, useMediaQuery, useTheme,
 } from '@mui/material';
 import { Add, Edit, Delete, ContentCopy, Public, PublicOff } from '@mui/icons-material';
 import Layout from '../components/Layout';
 import EmptyState from '../components/EmptyState';
 import ResponsiveListCard from '../components/ResponsiveListCard';
+import ConfirmDialog from '../components/ConfirmDialog';
 import {
     getQuestionsPaged, createQuestion, updateQuestion, deleteQuestion, duplicateQuestion, setQuestionIsDefault,
 } from '../api/questionApi';
@@ -15,8 +16,8 @@ import { getAnswerTemplates } from '../api/answerTemplateApi';
 import type { Question, QuestionType } from '../types/question';
 import type { AnswerTemplate } from '../types/answerTemplate';
 import { useCrudPage } from '../hooks/useCrudPage';
-import { useAuth } from '../context/AuthContext';
-import { useSnackbar } from '../context/SnackbarContext';
+import { useAuth } from '../context/useAuth';
+import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
 
 const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
@@ -26,18 +27,22 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
 };
 
 function QuestionsPage() {
+    const theme = useTheme();
+    const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const { isAdmin } = useAuth();
     const { showError } = useSnackbar();
     const {
-        items: questions, page, setPage, pageSize, setPageSize, totalCount,
+        items: questions, loading, page, setPage, pageSize, setPageSize, totalCount,
         dialogOpen, setDialogOpen, editingId, setEditingId,
-        error, setError, saving, handleDelete, runSave, reload,
+        error, setError, saving, confirmDeleteId, deleting, deleteConfirmMessage,
+        requestDelete, cancelDelete, confirmDelete, runSave, reload,
     } = useCrudPage<Question>({
         fetchPage: getQuestionsPaged,
         remove: deleteQuestion,
         deleteConfirmMessage: 'Bu soruyu silmek istediğinize emin misiniz?',
     });
     const [templates, setTemplates] = useState<AnswerTemplate[]>([]);
+    const [busyId, setBusyId] = useState<string | null>(null);
     const [text, setText] = useState('');
     const [type, setType] = useState<QuestionType>('SingleChoice');
     const [answerTemplateId, setAnswerTemplateId] = useState('');
@@ -45,27 +50,43 @@ function QuestionsPage() {
     const canModify = (question: Question) => question.isMine || (isAdmin && question.isDefault);
 
     const handleDuplicate = async (id: string) => {
+        if (busyId) return;
+        setBusyId(id);
         try {
             await duplicateQuestion(id);
             await reload();
         } catch (err) {
             showError(extractErrorMessage(err));
+        } finally {
+            setBusyId(null);
         }
     };
 
     const handleSetIsDefault = async (id: string, isDefault: boolean) => {
+        if (busyId) return;
+        setBusyId(id);
         try {
             await setQuestionIsDefault(id, isDefault);
             await reload();
         } catch (err) {
             showError(extractErrorMessage(err));
+        } finally {
+            setBusyId(null);
         }
     };
 
     useEffect(() => {
+        let active = true;
         getAnswerTemplates()
-            .then(setTemplates)
-            .catch((err) => showError(extractErrorMessage(err)));
+            .then((data) => {
+                if (active) setTemplates(data);
+            })
+            .catch((err) => {
+                if (active) showError(extractErrorMessage(err));
+            });
+        return () => {
+            active = false;
+        };
     }, [showError]);
 
     const openCreateDialog = () => {
@@ -101,114 +122,105 @@ function QuestionsPage() {
         });
     };
 
+    const renderActions = (question: Question) => (
+        <>
+            {isAdmin && (question.isMine || question.isDefault) && (
+                <IconButton
+                    onClick={() => handleSetIsDefault(question.id, !question.isDefault)}
+                    disabled={busyId === question.id}
+                    aria-label={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
+                    title={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
+                >
+                    {question.isDefault ? <PublicOff fontSize="small" /> : <Public fontSize="small" />}
+                </IconButton>
+            )}
+            {canModify(question) ? (
+                <>
+                    <IconButton aria-label="Soruyu düzenle" onClick={() => openEditDialog(question)}>
+                        <Edit fontSize="small" />
+                    </IconButton>
+                    <IconButton aria-label="Soruyu sil" onClick={() => requestDelete(question.id)}>
+                        <Delete fontSize="small" />
+                    </IconButton>
+                </>
+            ) : (
+                <IconButton
+                    aria-label="Soruyu kendime kopyala"
+                    onClick={() => handleDuplicate(question.id)}
+                    disabled={busyId === question.id}
+                    title="Kendime kopyala"
+                >
+                    <ContentCopy fontSize="small" />
+                </IconButton>
+            )}
+        </>
+    );
+
     return (
         <Layout>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1, mb: 2 }}>
-                <Typography variant="h5">Sorular</Typography>
+                <Typography variant="h5" component="h1">Sorular</Typography>
                 <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
                     Yeni Soru
                 </Button>
             </Box>
 
-            {totalCount === 0 ? (
+            {loading ? (
+                <Typography color="text.secondary">Yükleniyor...</Typography>
+            ) : totalCount === 0 ? (
                 <EmptyState message="Henüz bir soru oluşturulmamış." />
             ) : (
                 <>
-                    <Box sx={{ display: { xs: 'block', sm: 'none' } }}>
-                        {questions.map((question) => (
-                            <ResponsiveListCard
-                                key={question.id}
-                                title={
-                                    <>
-                                        {question.text}
-                                        {question.isDefault && (
-                                            <Chip label="Varsayılan" size="small" sx={{ ml: 1 }} />
-                                        )}
-                                    </>
-                                }
-                                fields={[
-                                    { label: 'TİP', value: QUESTION_TYPE_LABELS[question.type] },
-                                    { label: 'CEVAP ŞABLONU', value: question.answerTemplateName ?? '—' },
-                                ]}
-                                actions={
-                                    <>
-                                        {isAdmin && (question.isMine || question.isDefault) && (
-                                            <IconButton
-                                                onClick={() => handleSetIsDefault(question.id, !question.isDefault)}
-                                                title={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
-                                            >
-                                                {question.isDefault ? <PublicOff fontSize="small" /> : <Public fontSize="small" />}
-                                            </IconButton>
-                                        )}
-                                        {canModify(question) ? (
-                                            <>
-                                                <IconButton onClick={() => openEditDialog(question)}>
-                                                    <Edit fontSize="small" />
-                                                </IconButton>
-                                                <IconButton onClick={() => handleDelete(question.id)}>
-                                                    <Delete fontSize="small" />
-                                                </IconButton>
-                                            </>
-                                        ) : (
-                                            <IconButton onClick={() => handleDuplicate(question.id)} title="Kendime kopyala">
-                                                <ContentCopy fontSize="small" />
-                                            </IconButton>
-                                        )}
-                                    </>
-                                }
-                            />
-                        ))}
-                    </Box>
-                    <TableContainer component={Paper} sx={{ display: { xs: 'none', sm: 'block' } }}>
-                        <Table sx={{ minWidth: 480 }}>
-                            <TableHead>
-                                <TableRow>
-                                    <TableCell>SORU METNİ</TableCell>
-                                    <TableCell>TİP</TableCell>
-                                    <TableCell>CEVAP ŞABLONU</TableCell>
-                                    <TableCell align="right">İŞLEMLER</TableCell>
-                                </TableRow>
-                            </TableHead>
-                            <TableBody>
-                                {questions.map((question) => (
-                                    <TableRow key={question.id}>
-                                        <TableCell>
+                    {isMobile ? (
+                        <Box>
+                            {questions.map((question) => (
+                                <ResponsiveListCard
+                                    key={question.id}
+                                    title={
+                                        <>
                                             {question.text}
                                             {question.isDefault && (
                                                 <Chip label="Varsayılan" size="small" sx={{ ml: 1 }} />
                                             )}
-                                        </TableCell>
-                                        <TableCell>{QUESTION_TYPE_LABELS[question.type]}</TableCell>
-                                        <TableCell>{question.answerTemplateName ?? '—'}</TableCell>
-                                        <TableCell align="right">
-                                            {isAdmin && (question.isMine || question.isDefault) && (
-                                                <IconButton
-                                                    onClick={() => handleSetIsDefault(question.id, !question.isDefault)}
-                                                    title={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
-                                                >
-                                                    {question.isDefault ? <PublicOff fontSize="small" /> : <Public fontSize="small" />}
-                                                </IconButton>
-                                            )}
-                                            {canModify(question) ? (
-                                                <>
-                                                    <IconButton onClick={() => openEditDialog(question)}>
-                                                        <Edit fontSize="small" />
-                                                    </IconButton>
-                                                    <IconButton onClick={() => handleDelete(question.id)}>
-                                                        <Delete fontSize="small" />
-                                                    </IconButton>
-                                                </>
-                                            ) : (
-                                                <IconButton onClick={() => handleDuplicate(question.id)} title="Kendime kopyala">
-                                                    <ContentCopy fontSize="small" />
-                                                </IconButton>
-                                            )}
-                                        </TableCell>
+                                        </>
+                                    }
+                                    fields={[
+                                        { label: 'TİP', value: QUESTION_TYPE_LABELS[question.type] },
+                                        { label: 'CEVAP ŞABLONU', value: question.answerTemplateName ?? '—' },
+                                    ]}
+                                    actions={renderActions(question)}
+                                />
+                            ))}
+                        </Box>
+                    ) : (
+                        <TableContainer component={Paper}>
+                            <Table sx={{ minWidth: 480 }}>
+                                <TableHead>
+                                    <TableRow>
+                                        <TableCell>SORU METNİ</TableCell>
+                                        <TableCell>TİP</TableCell>
+                                        <TableCell>CEVAP ŞABLONU</TableCell>
+                                        <TableCell align="right">İŞLEMLER</TableCell>
                                     </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </TableContainer>
+                                </TableHead>
+                                <TableBody>
+                                    {questions.map((question) => (
+                                        <TableRow key={question.id}>
+                                            <TableCell>
+                                                {question.text}
+                                                {question.isDefault && (
+                                                    <Chip label="Varsayılan" size="small" sx={{ ml: 1 }} />
+                                                )}
+                                            </TableCell>
+                                            <TableCell>{QUESTION_TYPE_LABELS[question.type]}</TableCell>
+                                            <TableCell>{question.answerTemplateName ?? '—'}</TableCell>
+                                            <TableCell align="right">{renderActions(question)}</TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </TableContainer>
+                    )}
                     <Paper sx={{ mt: { xs: 1.5, sm: 0 } }}>
                         <TablePagination
                             component="div"
@@ -220,6 +232,12 @@ function QuestionsPage() {
                             rowsPerPageOptions={[10, 20, 50]}
                             labelRowsPerPage="Sayfa başına"
                             labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+                            sx={{
+                                '& .MuiTablePagination-toolbar': {
+                                    flexWrap: 'wrap',
+                                    justifyContent: 'flex-end',
+                                },
+                            }}
                         />
                     </Paper>
                 </>
@@ -274,6 +292,15 @@ function QuestionsPage() {
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            <ConfirmDialog
+                open={confirmDeleteId !== null}
+                title="Soruyu Sil"
+                message={deleteConfirmMessage}
+                loading={deleting}
+                onConfirm={confirmDelete}
+                onCancel={cancelDelete}
+            />
         </Layout>
     );
 }

@@ -40,11 +40,11 @@ public class QuestionService
         };
     }
 
-    public async Task<QuestionDto> GetByIdAsync(Guid id, Guid currentUserId)
+    public async Task<QuestionDto> GetByIdAsync(Guid id, Guid currentUserId, bool isAdmin = false)
     {
         var question = await _questionRepository.GetByIdAsync(id);
-        if (question is null || !IsVisibleTo(question, currentUserId))
-            throw new KeyNotFoundException("Soru bulunamadı.");
+        if (question is null || !(isAdmin || IsVisibleTo(question, currentUserId)))
+            throw new NotFoundException("Soru bulunamadı.");
 
         return MapToDto(question, currentUserId);
     }
@@ -56,13 +56,13 @@ public class QuestionService
         {
             template = await _answerTemplateRepository.GetByIdAsync(templateId);
             if (template is null || !(template.OwnerId is null || template.OwnerId == currentUserId))
-                throw new KeyNotFoundException("Belirtilen cevap şablonu bulunamadı.");
+                throw new NotFoundException("Belirtilen cevap şablonu bulunamadı.");
         }
 
         var question = new Question
         {
             Id = Guid.NewGuid(),
-            Text = request.Text,
+            Text = request.Text.Trim(),
             Type = request.Type,
             AnswerTemplateId = request.AnswerTemplateId,
             OwnerId = currentUserId
@@ -79,19 +79,35 @@ public class QuestionService
     {
         var question = await _questionRepository.GetByIdAsync(id);
         if (question is null || !(isAdmin || IsVisibleTo(question, currentUserId)))
-            throw new KeyNotFoundException("Soru bulunamadı.");
+            throw new NotFoundException("Soru bulunamadı.");
 
         if (!CanModify(question, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu soruyu düzenleme yetkiniz yok.");
 
+        var templateChanged = question.AnswerTemplateId != request.AnswerTemplateId;
+        var typeChanged = question.Type != request.Type;
+
+        if (templateChanged || typeChanged)
+        {
+            var isUsed = await _responseRepository.IsQuestionUsedInAnyResponseAsync(id);
+            if (isUsed)
+            {
+                var reason = typeChanged
+                    ? "Bu soru en az bir ankette cevaplanmış, soru tipi değiştirilemez."
+                    : "Bu soru en az bir ankette cevaplanmış, cevap şablonu değiştirilemez.";
+                throw new ConflictException(reason);
+            }
+        }
+
         AnswerTemplate? template;
-        if (question.AnswerTemplateId != request.AnswerTemplateId)
+        if (templateChanged)
         {
             if (request.AnswerTemplateId is { } newTemplateId)
             {
+                var targetOwnerId = question.OwnerId ?? currentUserId;
                 var newTemplate = await _answerTemplateRepository.GetByIdAsync(newTemplateId);
-                if (newTemplate is null || !(newTemplate.OwnerId is null || newTemplate.OwnerId == currentUserId))
-                    throw new KeyNotFoundException("Belirtilen cevap şablonu bulunamadı.");
+                if (newTemplate is null || !(newTemplate.OwnerId is null || newTemplate.OwnerId == targetOwnerId))
+                    throw new NotFoundException("Belirtilen cevap şablonu bulunamadı.");
 
                 template = newTemplate;
             }
@@ -99,17 +115,13 @@ public class QuestionService
             {
                 template = null;
             }
-
-            var isUsed = await _responseRepository.IsQuestionUsedInAnyResponseAsync(id);
-            if (isUsed)
-                throw new InvalidOperationException("Bu soru en az bir ankette cevaplanmış, cevap şablonu değiştirilemez.");
         }
         else
         {
             template = question.AnswerTemplate;
         }
 
-        question.Text = request.Text;
+        question.Text = request.Text.Trim();
         question.Type = request.Type;
         question.AnswerTemplateId = request.AnswerTemplateId;
         question.AnswerTemplate = template;
@@ -123,24 +135,28 @@ public class QuestionService
     {
         var question = await _questionRepository.GetByIdAsync(id);
         if (question is null || !(isAdmin || IsVisibleTo(question, currentUserId)))
-            throw new KeyNotFoundException("Soru bulunamadı.");
+            throw new NotFoundException("Soru bulunamadı.");
 
         if (!CanModify(question, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu soruyu silme yetkiniz yok.");
 
-        var isUsed = await _questionRepository.IsUsedInAnySurveyAsync(id);
-        if (isUsed)
-            throw new InvalidOperationException("Bu soru bir veya daha fazla ankette kullanılıyor, silinemez. Önce ilgili anketlerden çıkarın.");
+        var isUsedInSurvey = await _questionRepository.IsUsedInAnySurveyAsync(id);
+        if (isUsedInSurvey)
+            throw new ConflictException("Bu soru bir veya daha fazla ankette kullanılıyor, silinemez. Önce ilgili anketlerden çıkarın.");
+
+        var isUsedInResponse = await _responseRepository.IsQuestionUsedInAnyResponseAsync(id);
+        if (isUsedInResponse)
+            throw new ConflictException("Bu soruya ait geçmiş anket yanıtları bulunduğu için silinemez.");
 
         _questionRepository.Remove(question);
         await _questionRepository.SaveChangesAsync();
     }
 
-    public async Task<QuestionDto> DuplicateAsync(Guid id, Guid currentUserId)
+    public async Task<QuestionDto> DuplicateAsync(Guid id, Guid currentUserId, bool isAdmin = false)
     {
         var source = await _questionRepository.GetByIdAsync(id);
-        if (source is null || !IsVisibleTo(source, currentUserId))
-            throw new KeyNotFoundException("Soru bulunamadı.");
+        if (source is null || !(isAdmin || IsVisibleTo(source, currentUserId)))
+            throw new NotFoundException("Soru bulunamadı.");
 
         var copy = new Question
         {
@@ -165,10 +181,16 @@ public class QuestionService
 
         var question = await _questionRepository.GetByIdAsync(id);
         if (question is null)
-            throw new KeyNotFoundException("Soru bulunamadı.");
+            throw new NotFoundException("Soru bulunamadı.");
 
         if (!(question.OwnerId is null || question.OwnerId == currentUserId))
             throw new ForbiddenAccessException("Başka bir kullanıcının içeriğini varsayılan yapamazsınız.");
+
+        if (isDefault && question.AnswerTemplate is not null && question.AnswerTemplate.OwnerId is not null)
+            throw new ConflictException("Özel bir cevap şablonuna bağlı soru varsayılan yapılamaz. Önce şablonu varsayılan yapın.");
+
+        if (!isDefault && await _questionRepository.IsUsedInOtherUsersSurveyAsync(id, currentUserId))
+            throw new ConflictException("Bu varsayılan soru başka kullanıcıların anketlerinde kullanıldığı için gizlenemez.");
 
         question.OwnerId = isDefault ? null : currentUserId;
         await _questionRepository.SaveChangesAsync();

@@ -1,7 +1,7 @@
+using Microsoft.EntityFrameworkCore;
 using SurveyApp.Core.Entities;
 using SurveyApp.Core.Interfaces;
 using SurveyApp.Infrastructure.Data;
-using Microsoft.EntityFrameworkCore;
 
 namespace SurveyApp.Infrastructure.Repositories;
 
@@ -27,6 +27,7 @@ public class SurveyResponseRepository : ISurveyResponseRepository
     public async Task<List<SurveyResponse>> GetBySurveyIdAsync(Guid surveyId)
     {
         return await _context.SurveyResponses
+            .AsNoTracking()
             .Include(r => r.User)
             .Include(r => r.SelectedOption)
             .Include(r => r.Question)
@@ -34,9 +35,24 @@ public class SurveyResponseRepository : ISurveyResponseRepository
             .ToListAsync();
     }
 
+    public async Task<Dictionary<Guid, DateTime>> GetLastAnsweredAtByUsersAsync(Guid surveyId, IEnumerable<Guid> userIds)
+    {
+        var idList = userIds.ToList();
+        if (idList.Count == 0)
+            return new Dictionary<Guid, DateTime>();
+
+        return await _context.SurveyResponses
+            .AsNoTracking()
+            .Where(r => r.SurveyId == surveyId && r.UserId.HasValue && idList.Contains(r.UserId.Value))
+            .GroupBy(r => r.UserId!.Value)
+            .Select(g => new { UserId = g.Key, LastAnsweredAt = g.Max(r => r.AnsweredAt) })
+            .ToDictionaryAsync(x => x.UserId, x => x.LastAnsweredAt);
+    }
+
     public async Task<List<SurveyResponse>> GetByUserIdAsync(Guid userId)
     {
         return await _context.SurveyResponses
+            .AsNoTracking()
             .Include(r => r.Survey)
             .Include(r => r.Question)
             .Include(r => r.SelectedOption)
@@ -47,6 +63,22 @@ public class SurveyResponseRepository : ISurveyResponseRepository
     public async Task<bool> IsOptionUsedInAnyResponseAsync(Guid optionId)
     {
         return await _context.SurveyResponses.AnyAsync(r => r.SelectedOptionId == optionId);
+    }
+
+    public async Task<HashSet<Guid>> GetUsedOptionIdsAsync(IEnumerable<Guid> optionIds)
+    {
+        var idList = optionIds.ToList();
+        if (idList.Count == 0)
+            return new HashSet<Guid>();
+
+        var used = await _context.SurveyResponses
+            .AsNoTracking()
+            .Where(r => r.SelectedOptionId.HasValue && idList.Contains(r.SelectedOptionId.Value))
+            .Select(r => r.SelectedOptionId!.Value)
+            .Distinct()
+            .ToListAsync();
+
+        return used.ToHashSet();
     }
 
     public async Task<bool> IsQuestionUsedInAnyResponseAsync(Guid questionId)

@@ -8,16 +8,10 @@ import Layout from '../components/Layout';
 import EmptyState from '../components/EmptyState';
 import { getMyActiveSurveys } from '../api/surveyFillingApi';
 import type { AssignedSurvey } from '../types/surveyFilling';
-import { useSnackbar } from '../context/SnackbarContext';
+import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
 import { fontFamilyMono } from '../theme';
-import { formatDate } from '../utils/date';
-
-function daysUntil(endDate: string): number {
-    const end = new Date(endDate.slice(0, 10) + 'T23:59:59');
-    const now = new Date();
-    return Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-}
+import { daysUntilUtc, formatDate } from '../utils/date';
 
 function UserDashboard() {
     const navigate = useNavigate();
@@ -26,15 +20,25 @@ function UserDashboard() {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let active = true;
         getMyActiveSurveys()
-            .then(setSurveys)
-            .catch((err) => showError(extractErrorMessage(err)))
-            .finally(() => setLoading(false));
+            .then((data) => {
+                if (active) setSurveys(data);
+            })
+            .catch((err) => {
+                if (active) showError(extractErrorMessage(err));
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
     }, [showError]);
 
     return (
         <Layout>
-            <Typography variant="h5" sx={{ mb: 1 }}>
+            <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
                 Doldurmanız Gereken Anketler
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -49,7 +53,7 @@ function UserDashboard() {
 
             <Grid container spacing={2}>
                 {surveys.map((survey) => {
-                    const remaining = daysUntil(survey.endDate);
+                    const remaining = daysUntilUtc(survey.endDate);
                     const urgent = remaining <= 3;
                     return (
                         <Grid size={{ xs: 12, sm: 6, md: 4 }} key={survey.surveyId}>

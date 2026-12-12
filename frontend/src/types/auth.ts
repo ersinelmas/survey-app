@@ -1,3 +1,5 @@
+import type { QuestionType } from './question';
+
 export interface LoginRequest {
     email: string;
     password: string;
@@ -10,7 +12,6 @@ export interface RegisterRequest {
 
 export interface AuthResponse {
     token: string;
-    refreshToken: string;
     email: string;
     isAdmin: boolean;
 }
@@ -45,7 +46,7 @@ export interface DataExport {
     ownedQuestions: {
         id: string;
         text: string;
-        type: string;
+        type: QuestionType;
     }[];
     ownedAnswerTemplates: {
         id: string;

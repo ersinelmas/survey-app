@@ -6,6 +6,7 @@ public class SurveyReportDto
     public string Title { get; set; } = string.Empty;
     public int TotalAssigned { get; set; }
     public int TotalCompleted { get; set; }
+    public int TotalRespondents { get; set; }
     public List<UserCompletionDto> CompletedByUsers { get; set; } = new();
     public List<UserCompletionDto> PendingUsers { get; set; } = new();
     public List<QuestionResponseSummaryDto> QuestionSummaries { get; set; } = new();

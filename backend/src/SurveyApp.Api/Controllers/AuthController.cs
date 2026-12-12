@@ -1,4 +1,8 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.RateLimiting;
 using SurveyApp.Api.Extensions;
 using SurveyApp.Application.DTOs.Auth;
 using SurveyApp.Application.Services;
@@ -9,65 +13,91 @@ namespace SurveyApp.Api.Controllers;
 [Route("api/[controller]")]
 public class AuthController : ControllerBase
 {
+    private const string RefreshCookieName = "surveyapp_refresh_token";
+
     private readonly AuthService _authService;
     private readonly AccountService _accountService;
+    private readonly IHostEnvironment _environment;
+    private readonly int _refreshTokenExpiryDays;
 
-    public AuthController(AuthService authService, AccountService accountService)
+    public AuthController(
+        AuthService authService,
+        AccountService accountService,
+        IHostEnvironment environment,
+        IConfiguration configuration)
     {
         _authService = authService;
         _accountService = accountService;
+        _environment = environment;
+        _refreshTokenExpiryDays = int.Parse(configuration["Jwt:RefreshTokenExpiryDays"]!);
     }
 
     [HttpPost("register")]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth")]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register(RegisterRequest request)
     {
-        var response = await _authService.RegisterAsync(request);
-        return Ok(response);
+        var result = await _authService.RegisterAsync(request);
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(result.ToPublicResponse());
     }
 
     [HttpPost("login")]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth")]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login(LoginRequest request)
     {
-        var response = await _authService.LoginAsync(request);
-        return Ok(response);
+        var result = await _authService.LoginAsync(request);
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(result.ToPublicResponse());
     }
 
     [HttpPost("refresh")]
-    public async Task<IActionResult> Refresh(RefreshRequest request)
+    [EnableRateLimiting("auth-token")]
+    public async Task<IActionResult> Refresh([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? request = null)
     {
-        var response = await _authService.RefreshAsync(request);
-        return Ok(response);
+        var rawToken = Request.Cookies[RefreshCookieName];
+        if (string.IsNullOrWhiteSpace(rawToken))
+            rawToken = request?.RefreshToken;
+
+        var result = await _authService.RefreshAsync(rawToken ?? string.Empty);
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(result.ToPublicResponse());
     }
 
     [HttpPost("logout")]
-    public async Task<IActionResult> Logout(RefreshRequest request)
+    [EnableRateLimiting("auth-token")]
+    public async Task<IActionResult> Logout([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? request = null)
     {
-        await _authService.LogoutAsync(request.RefreshToken);
+        var rawToken = Request.Cookies[RefreshCookieName];
+        if (string.IsNullOrWhiteSpace(rawToken))
+            rawToken = request?.RefreshToken;
+
+        await _authService.LogoutAsync(rawToken);
+        ClearRefreshTokenCookie();
         return NoContent();
     }
 
     [HttpPut("password")]
-    [Microsoft.AspNetCore.Authorization.Authorize]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth")]
+    [Authorize]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
     {
-        await _authService.ChangePasswordAsync(User.GetUserId(), request);
-        return NoContent();
+        var result = await _authService.ChangePasswordAsync(User.GetUserId(), request);
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(result.ToPublicResponse());
     }
 
     [HttpGet("me")]
-    [Microsoft.AspNetCore.Authorization.Authorize]
+    [Authorize]
     public IActionResult Me()
     {
-        var email = User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
+        var email = User.FindFirst(ClaimTypes.Email)?.Value;
         var isAdmin = User.FindFirst("IsAdmin")?.Value == "true";
         return Ok(new { email, isAdmin });
     }
 
     [HttpGet("me/data-export")]
-    [Microsoft.AspNetCore.Authorization.Authorize]
+    [Authorize]
+    [EnableRateLimiting("auth-token")]
     public async Task<IActionResult> GetDataExport()
     {
         var export = await _accountService.GetDataExportAsync(User.GetUserId());
@@ -75,11 +105,36 @@ public class AuthController : ControllerBase
     }
 
     [HttpDelete("me")]
-    [Microsoft.AspNetCore.Authorization.Authorize]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth")]
+    [Authorize]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> DeleteMe(DeleteAccountRequest request)
     {
         await _accountService.DeleteOwnAccountAsync(User.GetUserId(), request.Password);
+        ClearRefreshTokenCookie();
         return NoContent();
+    }
+
+    private void SetRefreshTokenCookie(string refreshToken)
+    {
+        Response.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = !_environment.IsDevelopment(),
+            SameSite = SameSiteMode.Lax,
+            Path = "/api",
+            Expires = DateTimeOffset.UtcNow.AddDays(_refreshTokenExpiryDays),
+            IsEssential = true
+        });
+    }
+
+    private void ClearRefreshTokenCookie()
+    {
+        Response.Cookies.Delete(RefreshCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = !_environment.IsDevelopment(),
+            SameSite = SameSiteMode.Lax,
+            Path = "/api"
+        });
     }
 }

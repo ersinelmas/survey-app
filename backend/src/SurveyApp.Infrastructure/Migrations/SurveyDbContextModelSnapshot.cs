@@ -17,7 +17,7 @@ namespace SurveyApp.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.11")
+                .HasAnnotation("ProductVersion", "8.0.34")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -36,7 +36,8 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Text")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.HasKey("Id");
 
@@ -57,14 +58,15 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Name")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<Guid?>("OwnerId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OwnerId");
+                    b.HasIndex("OwnerId", "CreatedAt", "Id");
 
                     b.ToTable("AnswerTemplates");
                 });
@@ -86,7 +88,8 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Text")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<int>("Type")
                         .HasColumnType("integer");
@@ -95,7 +98,7 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.HasIndex("AnswerTemplateId");
 
-                    b.HasIndex("OwnerId");
+                    b.HasIndex("OwnerId", "CreatedAt", "Id");
 
                     b.ToTable("Questions");
                 });
@@ -127,7 +130,9 @@ namespace SurveyApp.Infrastructure.Migrations
                     b.HasIndex("Token")
                         .IsUnique();
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_RefreshTokens_UserId_Active")
+                        .HasFilter("\"RevokedAt\" IS NULL");
 
                     b.ToTable("RefreshTokens");
                 });
@@ -143,7 +148,8 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Description")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("timestamp with time zone");
@@ -165,11 +171,12 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Title")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OwnerId");
+                    b.HasIndex("OwnerId", "CreatedAt", "Id");
 
                     b.ToTable("Surveys");
                 });
@@ -194,7 +201,9 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_SurveyAssignments_UserId_Pending")
+                        .HasFilter("\"IsCompleted\" = false");
 
                     b.HasIndex("SurveyId", "UserId")
                         .IsUnique();
@@ -221,7 +230,8 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.HasIndex("QuestionId");
 
-                    b.HasIndex("SurveyId");
+                    b.HasIndex("SurveyId", "QuestionId")
+                        .IsUnique();
 
                     b.ToTable("SurveyQuestions");
                 });
@@ -239,16 +249,21 @@ namespace SurveyApp.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("RespondentToken")
-                        .HasColumnType("text");
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<Guid?>("SelectedOptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SubmissionId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("SurveyId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("TextValue")
-                        .HasColumnType("text");
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
@@ -259,14 +274,31 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.HasIndex("SelectedOptionId");
 
+                    b.HasIndex("SubmissionId");
+
+                    b.HasIndex("SurveyId");
+
                     b.HasIndex("UserId");
+
+                    b.HasIndex("SurveyId", "RespondentToken", "QuestionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SurveyResponses_Survey_Token_Question_FreeText")
+                        .HasFilter("\"RespondentToken\" IS NOT NULL AND \"SelectedOptionId\" IS NULL");
+
+                    b.HasIndex("SurveyId", "UserId", "QuestionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SurveyResponses_Survey_User_Question_FreeText")
+                        .HasFilter("\"UserId\" IS NOT NULL AND \"SelectedOptionId\" IS NULL");
 
                     b.HasIndex("SurveyId", "RespondentToken", "QuestionId", "SelectedOptionId")
                         .IsUnique()
-                        .HasFilter("\"RespondentToken\" IS NOT NULL");
+                        .HasDatabaseName("IX_SurveyResponses_Survey_Token_Question_Option")
+                        .HasFilter("\"RespondentToken\" IS NOT NULL AND \"SelectedOptionId\" IS NOT NULL");
 
                     b.HasIndex("SurveyId", "UserId", "QuestionId", "SelectedOptionId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_SurveyResponses_Survey_User_Question_Option")
+                        .HasFilter("\"UserId\" IS NOT NULL AND \"SelectedOptionId\" IS NOT NULL");
 
                     b.ToTable("SurveyResponses");
                 });
@@ -282,7 +314,8 @@ namespace SurveyApp.Infrastructure.Migrations
 
                     b.Property<string>("Email")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
 
                     b.Property<int>("FailedLoginAttempts")
                         .HasColumnType("integer");
@@ -298,9 +331,6 @@ namespace SurveyApp.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("Email")
-                        .IsUnique();
 
                     b.ToTable("Users");
                 });
@@ -406,7 +436,7 @@ namespace SurveyApp.Infrastructure.Migrations
                     b.HasOne("SurveyApp.Core.Entities.Question", "Question")
                         .WithMany()
                         .HasForeignKey("QuestionId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("SurveyApp.Core.Entities.AnswerOption", "SelectedOption")

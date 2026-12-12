@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using SurveyApp.Core.Interfaces;
+using Microsoft.AspNetCore.RateLimiting;
+using SurveyApp.Application.Services;
 
 namespace SurveyApp.Api.Controllers;
 
@@ -9,14 +10,11 @@ namespace SurveyApp.Api.Controllers;
 [Authorize]
 public class UsersController : ControllerBase
 {
-    private const int MinSearchQueryLength = 3;
-    private const int MaxSearchResults = 10;
+    private readonly UserService _userService;
 
-    private readonly IUserRepository _userRepository;
-
-    public UsersController(IUserRepository userRepository)
+    public UsersController(UserService userService)
     {
-        _userRepository = userRepository;
+        _userService = userService;
     }
 
     [HttpGet]
@@ -25,29 +23,19 @@ public class UsersController : ControllerBase
     {
         if (page is null && pageSize is null)
         {
-            var users = await _userRepository.GetAllAsync();
-            var result = users.Select(u => new { u.Id, u.Email, u.IsAdmin });
-            return Ok(result);
+            var users = await _userService.GetAllAsync();
+            return Ok(users);
         }
 
-        var (items, totalCount) = await _userRepository.GetPagedAsync(Math.Max(page ?? 1, 1), Math.Clamp(pageSize ?? 20, 1, 100));
-        return Ok(new
-        {
-            Items = items.Select(u => new { u.Id, u.Email, u.IsAdmin }),
-            TotalCount = totalCount,
-            Page = page ?? 1,
-            PageSize = pageSize ?? 20
-        });
+        var paged = await _userService.GetPagedAsync(page ?? 1, pageSize ?? 20);
+        return Ok(paged);
     }
 
     [HttpGet("search")]
-    public async Task<IActionResult> Search([FromQuery] string query)
+    [EnableRateLimiting("search")]
+    public async Task<IActionResult> Search([FromQuery] string? query)
     {
-        if (string.IsNullOrWhiteSpace(query) || query.Trim().Length < MinSearchQueryLength)
-            return Ok(Array.Empty<object>());
-
-        var users = await _userRepository.SearchByEmailAsync(query.Trim(), MaxSearchResults);
-        var result = users.Select(u => new { u.Id, u.Email });
+        var result = await _userService.SearchByEmailAsync(query);
         return Ok(result);
     }
 }

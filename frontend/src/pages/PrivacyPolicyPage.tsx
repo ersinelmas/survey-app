@@ -5,12 +5,20 @@ import BackButton from '../components/BackButton';
 function PrivacyPolicyPage() {
     const navigate = useNavigate();
 
+    const handleBack = () => {
+        if (window.history.length > 1) {
+            navigate(-1);
+        } else {
+            navigate('/');
+        }
+    };
+
     return (
-        <Container maxWidth="md" sx={{ py: { xs: 3, sm: 5 } }}>
-            <BackButton label="Geri Dön" onClick={() => navigate(-1)} />
+        <Container component="main" maxWidth="md" sx={{ py: { xs: 3, sm: 5 } }}>
+            <BackButton label="Geri Dön" onClick={handleBack} />
 
             <Paper sx={{ p: { xs: 3, sm: 5 } }}>
-                <Typography variant="h5" sx={{ mb: 1 }}>
+                <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
                     Gizlilik Politikası ve Aydınlatma Metni
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
@@ -79,7 +87,7 @@ function PrivacyPolicyPage() {
                             isteme ve verilerinizin silinmesini/yok edilmesini talep etme haklarına sahipsiniz.
                         </Typography>
                         <Typography variant="body2" sx={{ mt: 1.5 }}>
-                            Şifrenizi değiştirme ve hesabınızı silme işlemlerini "Hesabım" sayfası üzerinden,
+                            Şifrenizi değiştirme ve hesabınızı silme işlemlerini "Profilim" sayfası üzerinden,
                             email ile talepte bulunmanıza gerek kalmadan doğrudan kendiniz gerçekleştirebilirsiniz.
                             Hesabınızı sildiğinizde; sahibi olduğunuz anketler, sorular ve cevap şablonları
                             kalıcı olarak silinir (bu anketlere başka kullanıcıların verdiği cevaplar da bu
@@ -88,7 +96,7 @@ function PrivacyPolicyPage() {
                             olan bağlantısı koparılarak sizinle ilişkilendirilemez hâle getirilir (anonimleştirilir).
                         </Typography>
                         <Typography variant="body2" sx={{ mt: 1.5 }}>
-                            Hakkınızda işlenen verilerin bir kopyasını "Hesabım" sayfasındaki "Verilerimi İndir"
+                            Hakkınızda işlenen verilerin bir kopyasını "Profilim" sayfasındaki "Verilerimi İndir"
                             butonuyla JSON formatında indirebilirsiniz. Bunun dışındaki taleplerinizi (düzeltme,
                             itiraz vb.) aşağıdaki iletişim adresi üzerinden bize iletebilirsiniz.
                         </Typography>

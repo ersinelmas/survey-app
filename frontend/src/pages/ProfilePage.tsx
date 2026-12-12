@@ -6,13 +6,13 @@ import {
 } from '@mui/material';
 import Layout from '../components/Layout';
 import BackButton from '../components/BackButton';
-import { useAuth } from '../context/AuthContext';
-import { useSnackbar } from '../context/SnackbarContext';
+import { useAuth } from '../context/useAuth';
+import { useSnackbar } from '../context/useSnackbar';
 import { changePassword, deleteAccount, getDataExport } from '../api/authApi';
 import { extractErrorMessage } from '../api/errorHelper';
 
 function ProfilePage() {
-    const { email, logout } = useAuth();
+    const { email, logout, updateAuthSession } = useAuth();
     const { showSuccess, showError } = useSnackbar();
     const navigate = useNavigate();
 
@@ -30,10 +30,12 @@ function ProfilePage() {
 
     const handleChangePassword = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (savingPassword) return;
         setPasswordError('');
         setSavingPassword(true);
         try {
-            await changePassword({ currentPassword, newPassword });
+            const updatedSession = await changePassword({ currentPassword, newPassword });
+            updateAuthSession(updatedSession);
             setCurrentPassword('');
             setNewPassword('');
             showSuccess('Şifreniz güncellendi.');
@@ -45,6 +47,7 @@ function ProfilePage() {
     };
 
     const handleExportData = async () => {
+        if (exporting) return;
         setExporting(true);
         try {
             const data = await getDataExport();
@@ -71,6 +74,7 @@ function ProfilePage() {
     };
 
     const handleDeleteAccount = async () => {
+        if (deleting) return;
         setDeleteError('');
         setDeleting(true);
         try {
@@ -90,17 +94,18 @@ function ProfilePage() {
             <BackButton label="Panele Dön" onClick={() => navigate('/dashboard')} />
             <Box sx={{ maxWidth: 480, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" sx={{ mb: 0.5 }}>Hesabım</Typography>
+                    <Typography variant="h6" component="h1" sx={{ mb: 0.5 }}>Profilim</Typography>
                     <Typography variant="body2" color="text.secondary">{email}</Typography>
                 </Paper>
 
                 <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" sx={{ mb: 2 }}>Şifre Değiştir</Typography>
+                    <Typography variant="h6" component="h2" sx={{ mb: 2 }}>Şifre Değiştir</Typography>
                     {passwordError && <Alert severity="error" sx={{ mb: 2 }}>{passwordError}</Alert>}
                     <form onSubmit={handleChangePassword}>
                         <TextField
                             label="Mevcut Şifre"
                             type="password"
+                            autoComplete="current-password"
                             fullWidth
                             margin="normal"
                             value={currentPassword}
@@ -110,20 +115,23 @@ function ProfilePage() {
                         <TextField
                             label="Yeni Şifre"
                             type="password"
+                            autoComplete="new-password"
                             fullWidth
                             margin="normal"
                             value={newPassword}
                             onChange={(e) => setNewPassword(e.target.value)}
+                            helperText="En az 8 karakter olmalıdır."
+                            slotProps={{ htmlInput: { minLength: 8, maxLength: 72 } }}
                             required
                         />
                         <Button type="submit" variant="contained" disabled={savingPassword} sx={{ mt: 2 }}>
-                            Şifreyi Güncelle
+                            {savingPassword ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}
                         </Button>
                     </form>
                 </Paper>
 
                 <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" sx={{ mb: 1 }}>Verilerimi İndir</Typography>
+                    <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Verilerimi İndir</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                         Hesap bilgilerinizi, sahip olduğunuz anket/soru/cevap şablonlarını ve başkalarının
                         anketlerine verdiğiniz cevapları JSON dosyası olarak indirebilirsiniz.
@@ -134,7 +142,7 @@ function ProfilePage() {
                 </Paper>
 
                 <Paper sx={{ p: 3, borderColor: 'error.main', borderWidth: 1, borderStyle: 'solid' }}>
-                    <Typography variant="h6" color="error" sx={{ mb: 1 }}>Hesabı Sil</Typography>
+                    <Typography variant="h6" component="h2" color="error" sx={{ mb: 1 }}>Hesabı Sil</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                         Hesabınızı sildiğinizde size ait tüm anketler, sorular ve cevap şablonları kalıcı olarak silinir.
                         Anketlerinize başka kullanıcıların verdiği cevaplar ve tamamlama kayıtları da bu anketlerle birlikte silinir.
@@ -157,6 +165,7 @@ function ProfilePage() {
                     <TextField
                         label="Şifre"
                         type="password"
+                        autoComplete="current-password"
                         fullWidth
                         autoFocus
                         value={deletePassword}
@@ -164,14 +173,14 @@ function ProfilePage() {
                     />
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setDeleteDialogOpen(false)}>Vazgeç</Button>
+                    <Button onClick={() => setDeleteDialogOpen(false)} disabled={deleting}>Vazgeç</Button>
                     <Button
                         color="error"
                         variant="contained"
                         disabled={deleting || !deletePassword}
                         onClick={handleDeleteAccount}
                     >
-                        Hesabımı Kalıcı Olarak Sil
+                        {deleting ? 'Siliniyor...' : 'Hesabımı Kalıcı Olarak Sil'}
                     </Button>
                 </DialogActions>
             </Dialog>

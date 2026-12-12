@@ -1,25 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import {
-    Box, Typography, Paper, RadioGroup, Radio, Checkbox, FormControlLabel, FormControl,
-    FormLabel, FormGroup, TextField, Button, Alert,
-} from '@mui/material';
+import { Box, Typography, Button, Alert } from '@mui/material';
 import Layout from '../components/Layout';
 import BackButton from '../components/BackButton';
+import SurveyQuestionInput from '../components/SurveyQuestionInput';
+import { isQuestionAnswered, type QuestionAnswer } from '../utils/surveyFillingUtils';
 import { getSurveyToFill, submitSurvey } from '../api/surveyFillingApi';
 import type { SurveyFillDetail, SurveyFillQuestion, SubmitAnswer } from '../types/surveyFilling';
 import { extractErrorMessage } from '../api/errorHelper';
-
-interface QuestionAnswer {
-    optionIds: string[];
-    text: string;
-}
-
-function isAnswered(question: SurveyFillQuestion, answer: QuestionAnswer | undefined): boolean {
-    if (!answer) return false;
-    if (question.type === 'FreeText') return answer.text.trim().length > 0;
-    return answer.optionIds.length > 0;
-}
 
 function toSubmitAnswer(questionId: string, question: SurveyFillQuestion, answer: QuestionAnswer): SubmitAnswer {
     if (question.type === 'FreeText') {
@@ -39,15 +27,27 @@ function FillSurveyPage() {
 
     useEffect(() => {
         if (!surveyId) return;
+        let active = true;
+
         getSurveyToFill(surveyId)
             .then((data) => {
+                if (!active) return;
                 setSurvey(data);
-                setLoading(false);
+                setAnswers({});
+                setError('');
             })
-            .catch(() => {
-                setError('Bu anket şu anda görüntülenemiyor.');
-                setLoading(false);
+            .catch((err) => {
+                if (!active) return;
+                setSurvey(null);
+                setError(extractErrorMessage(err));
+            })
+            .finally(() => {
+                if (active) setLoading(false);
             });
+
+        return () => {
+            active = false;
+        };
     }, [surveyId]);
 
     const handleSingleChoiceChange = (questionId: string, optionId: string) => {
@@ -66,10 +66,11 @@ function FillSurveyPage() {
         setAnswers((prev) => ({ ...prev, [questionId]: { optionIds: [], text } }));
     };
 
-    const handleSubmit = async () => {
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
         if (!survey || !surveyId || submitting) return;
 
-        if (!survey.questions.every((q) => isAnswered(q, answers[q.questionId]))) {
+        if (!survey.questions.every((q) => isQuestionAnswered(q, answers[q.questionId]))) {
             setError('Lütfen tüm soruları cevaplayın.');
             return;
         }
@@ -78,7 +79,10 @@ function FillSurveyPage() {
         setError('');
         try {
             await submitSurvey(surveyId, {
-                answers: survey.questions.map((q) => toSubmitAnswer(q.questionId, q, answers[q.questionId])),
+                answers: survey.questions.map((q) => {
+                    const ans = answers[q.questionId] ?? { optionIds: [], text: '' };
+                    return toSubmitAnswer(q.questionId, q, ans);
+                }),
             });
             navigate('/my-surveys');
         } catch (err) {
@@ -109,68 +113,32 @@ function FillSurveyPage() {
     return (
         <Layout>
             <BackButton label="Anketlerime Dön" onClick={() => navigate('/my-surveys')} />
-            <Typography variant="h5">{survey.title}</Typography>
+            <Typography variant="h5" component="h1">{survey.title}</Typography>
             <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
                 {survey.description}
             </Typography>
 
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-            {survey.questions.map((question, index) => (
-                <Paper key={question.questionId} sx={{ p: 2, mb: 2 }}>
-                    <FormControl fullWidth>
-                        <FormLabel>
-                            {index + 1}. {question.text}
-                        </FormLabel>
-                        {question.type === 'SingleChoice' && (
-                            <RadioGroup
-                                value={answers[question.questionId]?.optionIds[0] || ''}
-                                onChange={(e) => handleSingleChoiceChange(question.questionId, e.target.value)}
-                            >
-                                {question.options.map((option) => (
-                                    <FormControlLabel
-                                        key={option.optionId}
-                                        value={option.optionId}
-                                        control={<Radio />}
-                                        label={option.text}
-                                    />
-                                ))}
-                            </RadioGroup>
-                        )}
-                        {question.type === 'MultipleChoice' && (
-                            <FormGroup>
-                                {question.options.map((option) => (
-                                    <FormControlLabel
-                                        key={option.optionId}
-                                        control={
-                                            <Checkbox
-                                                checked={answers[question.questionId]?.optionIds.includes(option.optionId) ?? false}
-                                                onChange={(e) => handleMultipleChoiceChange(question.questionId, option.optionId, e.target.checked)}
-                                            />
-                                        }
-                                        label={option.text}
-                                    />
-                                ))}
-                            </FormGroup>
-                        )}
-                        {question.type === 'FreeText' && (
-                            <TextField
-                                multiline
-                                minRows={2}
-                                sx={{ mt: 1 }}
-                                value={answers[question.questionId]?.text ?? ''}
-                                onChange={(e) => handleTextChange(question.questionId, e.target.value)}
-                            />
-                        )}
-                    </FormControl>
-                </Paper>
-            ))}
+            <form onSubmit={handleSubmit}>
+                {survey.questions.map((question, index) => (
+                    <SurveyQuestionInput
+                        key={question.questionId}
+                        question={question}
+                        index={index}
+                        answer={answers[question.questionId]}
+                        onSingleChoiceChange={handleSingleChoiceChange}
+                        onMultipleChoiceChange={handleMultipleChoiceChange}
+                        onTextChange={handleTextChange}
+                    />
+                ))}
 
-            <Box sx={{ mt: 2 }}>
-                <Button variant="contained" onClick={handleSubmit} disabled={submitting}>
-                    {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
-                </Button>
-            </Box>
+                <Box sx={{ mt: 2 }}>
+                    <Button type="submit" variant="contained" disabled={submitting}>
+                        {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
+                    </Button>
+                </Box>
+            </form>
         </Layout>
     );
 }

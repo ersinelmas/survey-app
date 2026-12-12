@@ -11,18 +11,36 @@ public class RefreshTokenRepository : GenericRepository<RefreshToken>, IRefreshT
     {
     }
 
-    public async Task<RefreshToken?> GetByTokenAsync(string token)
+    public async Task<RefreshToken?> GetByTokenAsync(string tokenHash)
     {
-        return await _context.RefreshTokens.FirstOrDefaultAsync(rt => rt.Token == token);
+        return await _context.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(rt => rt.Token == tokenHash);
+    }
+
+    public async Task<bool> TryRevokeAsync(Guid tokenId, DateTime revokedAt)
+    {
+        var affected = await _context.RefreshTokens
+            .Where(rt => rt.Id == tokenId && rt.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.RevokedAt, revokedAt));
+
+        return affected == 1;
     }
 
     public async Task RevokeAllForUserAsync(Guid userId)
     {
-        var activeTokens = await _context.RefreshTokens
-            .Where(rt => rt.UserId == userId && rt.RevokedAt == null)
-            .ToListAsync();
+        var now = DateTime.UtcNow;
+        await _context.RefreshTokens
+            .Where(rt => rt.UserId == userId && rt.RevokedAt == null && rt.ExpiresAt > now)
+            .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.RevokedAt, now));
+    }
 
-        foreach (var token in activeTokens)
-            token.RevokedAt = DateTime.UtcNow;
+    public async Task DeleteExpiredForUserAsync(Guid userId, DateTime utcNow)
+    {
+        var revokedCutoff = utcNow.AddDays(-1);
+        await _context.RefreshTokens
+            .Where(rt => rt.UserId == userId &&
+                (rt.ExpiresAt <= utcNow || (rt.RevokedAt != null && rt.RevokedAt <= revokedCutoff)))
+            .ExecuteDeleteAsync();
     }
 }

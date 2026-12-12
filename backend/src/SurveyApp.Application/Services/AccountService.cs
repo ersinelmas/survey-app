@@ -1,4 +1,5 @@
 using SurveyApp.Application.DTOs.Account;
+using SurveyApp.Application.Exceptions;
 using SurveyApp.Application.Interfaces;
 using SurveyApp.Core.Entities;
 using SurveyApp.Core.Interfaces;
@@ -14,6 +15,7 @@ public class AccountService
     private readonly ISurveyResponseRepository _responseRepository;
     private readonly ISurveyAssignmentRepository _assignmentRepository;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly IUnitOfWork _unitOfWork;
 
     public AccountService(
         IUserRepository userRepository,
@@ -22,7 +24,8 @@ public class AccountService
         IAnswerTemplateRepository answerTemplateRepository,
         ISurveyResponseRepository responseRepository,
         ISurveyAssignmentRepository assignmentRepository,
-        IPasswordHasher passwordHasher)
+        IPasswordHasher passwordHasher,
+        IUnitOfWork unitOfWork)
     {
         _userRepository = userRepository;
         _surveyRepository = surveyRepository;
@@ -31,60 +34,67 @@ public class AccountService
         _responseRepository = responseRepository;
         _assignmentRepository = assignmentRepository;
         _passwordHasher = passwordHasher;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task DeleteOwnAccountAsync(Guid userId, string password)
     {
         var user = await _userRepository.GetByIdAsync(userId)
-            ?? throw new KeyNotFoundException("Kullanıcı bulunamadı.");
+            ?? throw new NotFoundException("Kullanıcı bulunamadı.");
 
         if (!_passwordHasher.Verify(password, user.PasswordHash))
-            throw new UnauthorizedAccessException("Şifre hatalı.");
+            throw new BadRequestException("Şifre hatalı.");
 
-        if (user.IsAdmin)
+        await _unitOfWork.ExecuteInTransactionAsync(async () =>
         {
-            var adminCount = await _userRepository.CountAdminsAsync();
-            if (adminCount <= 1)
-                throw new InvalidOperationException("Sistemdeki tek admin hesabı silinemez. Önce başka bir kullanıcıyı admin yapın.");
-        }
+            if (user.IsAdmin)
+            {
+                var adminCount = await _userRepository.CountAdminsAsync();
+                if (adminCount <= 1)
+                    throw new ConflictException("Sistemdeki tek admin hesabı silinemez. Önce başka bir kullanıcıyı admin yapın.");
+            }
 
-        // Sahip olunan Survey/Question/AnswerTemplate'ler görünürlük kuralı gereği
-        // sadece kendi içinde birbirine referans verir, bu yüzden sırayla silmek yeterli.
-        var surveys = await _surveyRepository.GetAllForUserAsync(userId);
-        foreach (var survey in surveys)
-            _surveyRepository.Remove(survey);
-        await _surveyRepository.SaveChangesAsync();
+            var surveys = await _surveyRepository.GetOwnedByUserAsync(userId);
+            foreach (var survey in surveys)
+                _surveyRepository.Remove(survey);
+            await _unitOfWork.SaveChangesAsync();
 
-        var questions = (await _questionRepository.GetAllForUserAsync(userId))
-            .Where(q => q.OwnerId == userId)
-            .ToList();
-        foreach (var question in questions)
-            _questionRepository.Remove(question);
-        await _questionRepository.SaveChangesAsync();
+            var questions = await _questionRepository.GetOwnedByUserAsync(userId);
+            foreach (var question in questions)
+            {
+                if (await _questionRepository.IsUsedInOtherUsersSurveyAsync(question.Id, userId)
+                    || await _responseRepository.IsQuestionUsedInAnyResponseAsync(question.Id))
+                {
+                    throw new ConflictException($"'{question.Text}' sorusu başka kullanıcıların anketlerinde veya yanıtlarında kullanıldığı için hesabınız silinemiyor.");
+                }
+                _questionRepository.Remove(question);
+            }
+            await _unitOfWork.SaveChangesAsync();
 
-        var templates = (await _answerTemplateRepository.GetAllForUserAsync(userId))
-            .Where(t => t.OwnerId == userId)
-            .ToList();
-        foreach (var template in templates)
-            _answerTemplateRepository.Remove(template);
-        await _answerTemplateRepository.SaveChangesAsync();
+            var templates = await _answerTemplateRepository.GetOwnedByUserAsync(userId);
+            foreach (var template in templates)
+            {
+                if (await _answerTemplateRepository.IsUsedInOtherUsersOrDefaultQuestionAsync(template.Id, userId))
+                {
+                    throw new ConflictException($"'{template.Name}' cevap şablonu varsayılan veya başka kullanıcıya ait sorularda kullanıldığı için hesabınız silinemiyor.");
+                }
+                _answerTemplateRepository.Remove(template);
+            }
+            await _unitOfWork.SaveChangesAsync();
 
-        _userRepository.Remove(user);
-        await _userRepository.SaveChangesAsync();
+            _userRepository.Remove(user);
+            await _unitOfWork.SaveChangesAsync();
+        });
     }
 
     public async Task<DataExportDto> GetDataExportAsync(Guid userId)
     {
         var user = await _userRepository.GetByIdAsync(userId)
-            ?? throw new KeyNotFoundException("Kullanıcı bulunamadı.");
+            ?? throw new NotFoundException("Kullanıcı bulunamadı.");
 
-        var ownedSurveys = await _surveyRepository.GetAllForUserAsync(userId);
-        var ownedQuestions = (await _questionRepository.GetAllForUserAsync(userId))
-            .Where(q => q.OwnerId == userId)
-            .ToList();
-        var ownedTemplates = (await _answerTemplateRepository.GetAllForUserAsync(userId))
-            .Where(t => t.OwnerId == userId)
-            .ToList();
+        var ownedSurveys = await _surveyRepository.GetOwnedByUserAsync(userId);
+        var ownedQuestions = await _questionRepository.GetOwnedByUserAsync(userId);
+        var ownedTemplates = await _answerTemplateRepository.GetOwnedByUserAsync(userId);
         var myResponses = await _responseRepository.GetByUserIdAsync(userId);
         var myAssignments = await _assignmentRepository.GetByUserIdAsync(userId);
 
@@ -134,7 +144,7 @@ public class AccountService
     private static List<MyResponseExportDto> BuildMyResponses(List<SurveyResponse> responses)
     {
         return responses
-            .GroupBy(r => (r.SurveyId, r.QuestionId))
+            .GroupBy(r => (r.SubmissionId, r.QuestionId))
             .Select(g =>
             {
                 var first = g.First();

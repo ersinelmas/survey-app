@@ -1,6 +1,7 @@
-import { Navigate } from 'react-router-dom';
+import { Box, CircularProgress } from '@mui/material';
+import { Navigate, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 
 interface ProtectedRouteProps {
     children: ReactNode;
@@ -8,10 +9,20 @@ interface ProtectedRouteProps {
 }
 
 function ProtectedRoute({ children, requireAdmin }: ProtectedRouteProps) {
-    const { isAuthenticated, isAdmin } = useAuth();
+    const { isAuthenticated, isAdmin, initializing } = useAuth();
+    const location = useLocation();
+
+    if (initializing) {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+                <CircularProgress />
+            </Box>
+        );
+    }
 
     if (!isAuthenticated) {
-        return <Navigate to="/login" replace />;
+        const target = encodeURIComponent(location.pathname + location.search);
+        return <Navigate to={`/login?redirect=${target}`} replace />;
     }
 
     if (requireAdmin && !isAdmin) {

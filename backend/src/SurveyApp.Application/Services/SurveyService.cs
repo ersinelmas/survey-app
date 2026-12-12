@@ -47,7 +47,7 @@ public class SurveyService
     {
         var survey = await _surveyRepository.GetByIdAsync(id);
         if (survey is null || !IsVisibleTo(survey, currentUserId, isAdmin))
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
         return MapToDto(survey);
     }
@@ -57,18 +57,18 @@ public class SurveyService
         var survey = new Survey
         {
             Id = Guid.NewGuid(),
-            Title = request.Title,
-            Description = request.Description,
-            StartDate = request.StartDate,
-            EndDate = request.EndDate,
+            Title = request.Title.Trim(),
+            Description = request.Description.Trim(),
+            StartDate = EnsureUtc(request.StartDate),
+            EndDate = EnsureUtc(request.EndDate),
             IsActive = request.IsActive,
             IsPublic = request.IsPublic,
             RequireLoginForPublicResponses = request.RequireLoginForPublicResponses,
             OwnerId = currentUserId
         };
 
-        await AttachQuestions(survey, request.QuestionIds, currentUserId);
-        await AttachAssignments(survey, request.AssignedUserIds, new Dictionary<Guid, DateTime>());
+        await AttachQuestionsAsync(survey, request.QuestionIds, currentUserId);
+        await AttachAssignmentsAsync(survey, request.AssignedUserIds, new Dictionary<Guid, DateTime>());
 
         await _surveyRepository.AddAsync(survey);
         await _surveyRepository.SaveChangesAsync();
@@ -80,21 +80,21 @@ public class SurveyService
     {
         var survey = await _surveyRepository.GetByIdAsync(id);
         if (survey is null || !IsVisibleTo(survey, currentUserId, isAdmin))
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
         if (!CanModify(survey, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu anketi düzenleme yetkiniz yok.");
 
-        survey.Title = request.Title;
-        survey.Description = request.Description;
-        survey.StartDate = request.StartDate;
-        survey.EndDate = request.EndDate;
+        survey.Title = request.Title.Trim();
+        survey.Description = request.Description.Trim();
+        survey.StartDate = EnsureUtc(request.StartDate);
+        survey.EndDate = EnsureUtc(request.EndDate);
         survey.IsActive = request.IsActive;
         survey.IsPublic = request.IsPublic;
         survey.RequireLoginForPublicResponses = request.RequireLoginForPublicResponses;
 
         _surveyRepository.RemoveSurveyQuestions(survey.SurveyQuestions.ToList());
-        await AttachQuestions(survey, request.QuestionIds, currentUserId);
+        await AttachQuestionsAsync(survey, request.QuestionIds, survey.OwnerId ?? currentUserId);
 
         var existingUserIds = survey.Assignments.Select(a => a.UserId).ToHashSet();
         var newUserIds = request.AssignedUserIds.ToHashSet();
@@ -103,12 +103,11 @@ public class SurveyService
         _surveyRepository.RemoveAssignments(toRemove);
 
         var toAddUserIds = request.AssignedUserIds.Where(uid => !existingUserIds.Contains(uid)).ToList();
-        var existingResponses = await _responseRepository.GetBySurveyIdAsync(survey.Id);
-        var lastAnsweredAtByUserId = existingResponses
-            .Where(r => r.UserId.HasValue)
-            .GroupBy(r => r.UserId!.Value)
-            .ToDictionary(g => g.Key, g => g.Max(r => r.AnsweredAt));
-        await AttachAssignments(survey, toAddUserIds, lastAnsweredAtByUserId);
+        var lastAnsweredAtByUserId = toAddUserIds.Count > 0
+            ? await _responseRepository.GetLastAnsweredAtByUsersAsync(survey.Id, toAddUserIds)
+            : new Dictionary<Guid, DateTime>();
+
+        await AttachAssignmentsAsync(survey, toAddUserIds, lastAnsweredAtByUserId);
 
         await _surveyRepository.SaveChangesAsync();
 
@@ -119,7 +118,7 @@ public class SurveyService
     {
         var survey = await _surveyRepository.GetByIdAsync(id);
         if (survey is null || !IsVisibleTo(survey, currentUserId, isAdmin))
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
         if (!CanModify(survey, currentUserId, isAdmin))
             throw new ForbiddenAccessException("Bu anketi silme yetkiniz yok.");
@@ -128,13 +127,22 @@ public class SurveyService
         await _surveyRepository.SaveChangesAsync();
     }
 
-    private async Task AttachQuestions(Survey survey, List<Guid> questionIds, Guid currentUserId)
+    private async Task AttachQuestionsAsync(Survey survey, List<Guid> questionIds, Guid targetOwnerId)
     {
+        if (questionIds.Count == 0)
+            return;
+
+        var questions = await _questionRepository.GetByIdsAsync(questionIds.Distinct());
+        var questionsById = questions.ToDictionary(q => q.Id);
+
         for (int i = 0; i < questionIds.Count; i++)
         {
-            var question = await _questionRepository.GetByIdAsync(questionIds[i]);
-            if (question is null || !(question.OwnerId is null || question.OwnerId == currentUserId))
-                throw new KeyNotFoundException($"Soru bulunamadı: {questionIds[i]}");
+            var questionId = questionIds[i];
+            if (!questionsById.TryGetValue(questionId, out var question)
+                || !(question.OwnerId is null || question.OwnerId == targetOwnerId))
+            {
+                throw new NotFoundException($"Soru bulunamadı: {questionId}");
+            }
 
             var surveyQuestion = new SurveyQuestion
             {
@@ -147,13 +155,21 @@ public class SurveyService
         }
     }
 
-    private async Task AttachAssignments(Survey survey, List<Guid> userIds, IReadOnlyDictionary<Guid, DateTime> lastAnsweredAtByUserId)
+    private async Task AttachAssignmentsAsync(
+        Survey survey,
+        List<Guid> userIds,
+        IReadOnlyDictionary<Guid, DateTime> lastAnsweredAtByUserId)
     {
+        if (userIds.Count == 0)
+            return;
+
+        var users = await _userRepository.GetByIdsAsync(userIds.Distinct());
+        var usersById = users.ToDictionary(u => u.Id);
+
         foreach (var userId in userIds)
         {
-            var user = await _userRepository.GetByIdAsync(userId);
-            if (user is null)
-                throw new KeyNotFoundException($"Kullanıcı bulunamadı: {userId}");
+            if (!usersById.TryGetValue(userId, out var user))
+                throw new NotFoundException($"Kullanıcı bulunamadı: {userId}");
 
             var hasExistingResponses = lastAnsweredAtByUserId.TryGetValue(userId, out var lastAnsweredAt);
 
@@ -171,11 +187,12 @@ public class SurveyService
 
     public async Task<SurveyReportDto> GetReportAsync(Guid surveyId, Guid currentUserId, bool isAdmin)
     {
-        var survey = await _surveyRepository.GetByIdWithResponsesAsync(surveyId);
+        var survey = await _surveyRepository.GetByIdAsync(surveyId);
         if (survey is null || !IsVisibleTo(survey, currentUserId, isAdmin))
-            throw new KeyNotFoundException("Anket bulunamadı.");
+            throw new NotFoundException("Anket bulunamadı.");
 
         var responses = await _responseRepository.GetBySurveyIdAsync(surveyId);
+        var responsesByQuestionId = responses.ToLookup(r => r.QuestionId);
 
         var completed = survey.Assignments.Where(a => a.IsCompleted).ToList();
         var pending = survey.Assignments.Where(a => !a.IsCompleted).ToList();
@@ -189,7 +206,7 @@ public class SurveyService
                 QuestionId = sq.QuestionId,
                 QuestionText = sq.Question.Text,
                 IsRemovedFromSurvey = false,
-                UserAnswers = BuildUserAnswers(responses.Where(r => r.QuestionId == sq.QuestionId))
+                UserAnswers = BuildUserAnswers(responsesByQuestionId[sq.QuestionId])
             }).ToList();
 
         var removedQuestionSummaries = responses
@@ -211,6 +228,7 @@ public class SurveyService
             Title = survey.Title,
             TotalAssigned = survey.Assignments.Count,
             TotalCompleted = completed.Count,
+            TotalRespondents = responses.Select(r => r.SubmissionId).Distinct().Count(),
             CompletedByUsers = completed.Select(a => new UserCompletionDto
             {
                 UserId = a.UserId,
@@ -230,7 +248,7 @@ public class SurveyService
     private static List<UserAnswerDto> BuildUserAnswers(IEnumerable<SurveyResponse> responses)
     {
         return responses
-            .GroupBy(r => (r.UserId, r.RespondentToken))
+            .GroupBy(r => r.SubmissionId)
             .Select(g =>
             {
                 var first = g.First();
@@ -246,6 +264,13 @@ public class SurveyService
                 };
             }).ToList();
     }
+
+    private static DateTime EnsureUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 
     private static bool IsVisibleTo(Survey survey, Guid userId, bool isAdmin) =>
         isAdmin || survey.OwnerId == userId;

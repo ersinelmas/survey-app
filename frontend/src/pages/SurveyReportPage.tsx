@@ -9,7 +9,7 @@ import BackButton from '../components/BackButton';
 import CompletionRing from '../components/CompletionRing';
 import { getSurveyReport } from '../api/surveyApi';
 import type { SurveyReport } from '../types/survey';
-import { useSnackbar } from '../context/SnackbarContext';
+import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
 import { fontFamilyMono } from '../theme';
 
@@ -22,15 +22,28 @@ function SurveyReportPage() {
 
     useEffect(() => {
         if (!surveyId) return;
+        let active = true;
+
         getSurveyReport(surveyId)
-            .then(setReport)
-            .catch((err) => showError(extractErrorMessage(err)))
-            .finally(() => setLoading(false));
+            .then((data) => {
+                if (active) setReport(data);
+            })
+            .catch((err) => {
+                if (active) showError(extractErrorMessage(err));
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
     }, [surveyId, showError]);
 
     if (loading) {
         return (
             <Layout>
+                <BackButton label="Anketlere Dön" onClick={() => navigate('/surveys')} />
                 <Typography>Yükleniyor...</Typography>
             </Layout>
         );
@@ -39,6 +52,7 @@ function SurveyReportPage() {
     if (!report) {
         return (
             <Layout>
+                <BackButton label="Anketlere Dön" onClick={() => navigate('/surveys')} />
                 <Typography color="error">Rapor bulunamadı.</Typography>
             </Layout>
         );
@@ -53,7 +67,7 @@ function SurveyReportPage() {
         <Layout>
             <BackButton label="Anketlere Dön" onClick={() => navigate('/surveys')} />
 
-            <Typography variant="h5" sx={{ mb: 3 }}>
+            <Typography variant="h5" component="h1" sx={{ mb: 3 }}>
                 {report.title} - Raporu
             </Typography>
 
@@ -72,12 +86,18 @@ function SurveyReportPage() {
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Tamamlayan</Typography>
                     </Box>
+                    <Box>
+                        <Typography sx={{ fontFamily: fontFamilyMono, fontSize: '2rem', fontWeight: 600, lineHeight: 1 }}>
+                            {report.totalRespondents}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Toplam Yanıt</Typography>
+                    </Box>
                 </Box>
             </Paper>
 
             <Grid container spacing={2} sx={{ mb: 3 }}>
                 <Grid size={{ xs: 12, sm: 6 }}>
-                    <Typography variant="h6" sx={{ mb: 1 }}>Tamamlayanlar</Typography>
+                    <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Tamamlayanlar</Typography>
                     {report.completedByUsers.length === 0 && (
                         <Typography variant="body2" color="text.secondary">Henüz kimse tamamlamadı.</Typography>
                     )}
@@ -91,7 +111,7 @@ function SurveyReportPage() {
                     ))}
                 </Grid>
                 <Grid size={{ xs: 12, sm: 6 }}>
-                    <Typography variant="h6" sx={{ mb: 1 }}>Bekleyenler</Typography>
+                    <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Bekleyenler</Typography>
                     {report.pendingUsers.length === 0 && (
                         <Typography variant="body2" color="text.secondary">Herkes tamamladı.</Typography>
                     )}
@@ -107,7 +127,7 @@ function SurveyReportPage() {
                 </Grid>
             </Grid>
 
-            <Typography variant="h6" sx={{ mb: 1 }}>Soru Bazında Cevaplar</Typography>
+            <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Soru Bazında Cevaplar</Typography>
             {report.questionSummaries.map((q, index) => (
                 <TableContainer component={Paper} key={q.questionId} sx={{ mb: 2 }}>
                     <Box
@@ -120,6 +140,7 @@ function SurveyReportPage() {
                             bgcolor: '#F0F2F5',
                             borderBottom: '1px solid',
                             borderColor: 'divider',
+                            flexWrap: 'wrap',
                         }}
                     >
                         <Typography
@@ -127,7 +148,7 @@ function SurveyReportPage() {
                         >
                             {String(index + 1).padStart(2, '0')}
                         </Typography>
-                        <Typography variant="h6" sx={{ fontSize: '1rem' }}>{q.questionText}</Typography>
+                        <Typography variant="h6" sx={{ fontSize: '1rem', overflowWrap: 'anywhere' }}>{q.questionText}</Typography>
                         {q.isRemovedFromSurvey && (
                             <Chip label="Anketten çıkarıldı" size="small" color="warning" variant="outlined" />
                         )}
@@ -135,8 +156,8 @@ function SurveyReportPage() {
                     <Table size="small" sx={{ tableLayout: 'fixed' }}>
                         <TableHead>
                             <TableRow>
-                                <TableCell sx={{ width: '50%' }}>KULLANICI</TableCell>
-                                <TableCell sx={{ width: '50%' }}>CEVAP</TableCell>
+                                <TableCell sx={{ width: '45%' }}>KULLANICI</TableCell>
+                                <TableCell sx={{ width: '55%' }}>CEVAP</TableCell>
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -151,8 +172,8 @@ function SurveyReportPage() {
                             )}
                             {q.userAnswers.map((a, idx) => (
                                 <TableRow key={idx}>
-                                    <TableCell>{a.userEmail}</TableCell>
-                                    <TableCell>{a.answerText}</TableCell>
+                                    <TableCell sx={{ overflowWrap: 'anywhere' }}>{a.userEmail}</TableCell>
+                                    <TableCell sx={{ overflowWrap: 'anywhere' }}>{a.answerText}</TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>

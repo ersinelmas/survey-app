@@ -41,6 +41,7 @@ export interface PublicSurveyDetail {
     title: string;
     description: string;
     requireLogin: boolean;
+    hasAlreadyResponded: boolean;
     questions: SurveyFillQuestion[];
 }
 

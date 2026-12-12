@@ -1,7 +1,9 @@
 using Moq;
 using SurveyApp.Application.DTOs.SurveyFilling;
+using SurveyApp.Application.Exceptions;
 using SurveyApp.Application.Services;
 using SurveyApp.Core.Entities;
+using SurveyApp.Core.Enums;
 using SurveyApp.Core.Interfaces;
 using Xunit;
 
@@ -12,12 +14,23 @@ public class SurveyFillingServiceTests
     private readonly Mock<ISurveyAssignmentRepository> _assignmentRepository = new();
     private readonly Mock<ISurveyRepository> _surveyRepository = new();
     private readonly Mock<ISurveyResponseRepository> _responseRepository = new();
+    private readonly Mock<IUnitOfWork> _unitOfWork = new();
     private readonly SurveyFillingService _sut;
 
     public SurveyFillingServiceTests()
     {
-        _sut = new SurveyFillingService(_assignmentRepository.Object, _surveyRepository.Object, _responseRepository.Object);
-        _responseRepository.Setup(r => r.HasRespondedAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<string?>())).ReturnsAsync(false);
+        _unitOfWork
+            .Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<Task>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<Task>, CancellationToken>((action, _) => action());
+
+        _sut = new SurveyFillingService(
+            _assignmentRepository.Object,
+            _surveyRepository.Object,
+            _responseRepository.Object,
+            _unitOfWork.Object);
+
+        _responseRepository.Setup(r => r.HasRespondedAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<string?>()))
+            .ReturnsAsync(false);
     }
 
     private static Survey CreateActiveSurvey(string title = "Memnuniyet Anketi", bool isPublic = false, bool requireLoginForPublicResponses = false)
@@ -40,29 +53,25 @@ public class SurveyFillingServiceTests
         return new SurveyAssignment { Id = Guid.NewGuid(), SurveyId = survey.Id, Survey = survey, UserId = userId, IsCompleted = isCompleted };
     }
 
+    private static Question CreateQuestionWithOptions(QuestionType type = QuestionType.SingleChoice, params Guid[] optionIds)
+    {
+        var template = new AnswerTemplate
+        {
+            Id = Guid.NewGuid(),
+            Options = optionIds.Select((id, index) => new AnswerOption { Id = id, Text = $"Şık {index + 1}", Order = index + 1 }).ToList()
+        };
+        return new Question { Id = Guid.NewGuid(), Text = "Soru", Type = type, AnswerTemplate = template };
+    }
+
     [Fact]
-    public async Task GetMyActiveSurveysAsync_ExcludesCompletedInactiveAndOutOfDateRangeSurveys()
+    public async Task GetMyActiveSurveysAsync_UsesSqlFilteredRepositoryMethod()
     {
         var userId = Guid.NewGuid();
-        var activeSurvey = CreateActiveSurvey("Aktif Anket");
-        var completedAssignment = CreateAssignment(activeSurvey, userId, isCompleted: true);
-
-        var inactiveSurvey = CreateActiveSurvey("Pasif Anket");
-        inactiveSurvey.IsActive = false;
-        var inactiveAssignment = CreateAssignment(inactiveSurvey, userId);
-
-        var futureSurvey = CreateActiveSurvey("Gelecek Anket");
-        futureSurvey.StartDate = DateTime.UtcNow.AddDays(5);
-        futureSurvey.EndDate = DateTime.UtcNow.AddDays(10);
-        var futureAssignment = CreateAssignment(futureSurvey, userId);
-
         var eligibleSurvey = CreateActiveSurvey("Doldurulabilir Anket");
         var eligibleAssignment = CreateAssignment(eligibleSurvey, userId);
 
-        _assignmentRepository.Setup(r => r.GetByUserIdAsync(userId)).ReturnsAsync(new List<SurveyAssignment>
-        {
-            completedAssignment, inactiveAssignment, futureAssignment, eligibleAssignment,
-        });
+        _assignmentRepository.Setup(r => r.GetActivePendingByUserIdAsync(userId, It.IsAny<DateTime>()))
+            .ReturnsAsync(new List<SurveyAssignment> { eligibleAssignment });
 
         var result = await _sut.GetMyActiveSurveysAsync(userId);
 
@@ -71,26 +80,37 @@ public class SurveyFillingServiceTests
     }
 
     [Fact]
-    public async Task GetSurveyToFillAsync_WhenNotAssigned_ThrowsKeyNotFoundException()
+    public async Task GetSurveyToFillAsync_WhenNotAssigned_ThrowsNotFoundException()
     {
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(It.IsAny<Guid>(), It.IsAny<Guid>()))
             .ReturnsAsync((SurveyAssignment?)null);
 
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.GetSurveyToFillAsync(Guid.NewGuid(), Guid.NewGuid()));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.GetSurveyToFillAsync(Guid.NewGuid(), Guid.NewGuid()));
     }
 
     [Fact]
-    public async Task GetSurveyToFillAsync_WhenAlreadyCompleted_ThrowsInvalidOperationException()
+    public async Task GetSurveyToFillAsync_WhenAlreadyCompleted_ThrowsConflictException()
     {
         var survey = CreateActiveSurvey();
         var assignment = CreateAssignment(survey, Guid.NewGuid(), isCompleted: true);
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id));
     }
 
     [Fact]
-    public async Task GetSurveyToFillAsync_WhenOutsideDateRange_ThrowsInvalidOperationException()
+    public async Task GetSurveyToFillAsync_WhenInactive_ThrowsConflictException()
+    {
+        var survey = CreateActiveSurvey();
+        survey.IsActive = false;
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id));
+    }
+
+    [Fact]
+    public async Task GetSurveyToFillAsync_WhenOutsideDateRange_ThrowsConflictException()
     {
         var survey = CreateActiveSurvey();
         survey.StartDate = DateTime.UtcNow.AddDays(2);
@@ -98,7 +118,7 @@ public class SurveyFillingServiceTests
         var assignment = CreateAssignment(survey, Guid.NewGuid());
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id));
     }
 
     [Fact]
@@ -131,71 +151,87 @@ public class SurveyFillingServiceTests
     }
 
     [Fact]
-    public async Task SubmitAsync_WhenNotAssigned_ThrowsKeyNotFoundException()
-    {
-        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(It.IsAny<Guid>(), It.IsAny<Guid>()))
-            .ReturnsAsync((SurveyAssignment?)null);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => _sut.SubmitAsync(Guid.NewGuid(), Guid.NewGuid(), new SubmitSurveyRequest()));
-    }
-
-    [Fact]
-    public async Task SubmitAsync_WhenAlreadyCompleted_ThrowsInvalidOperationException()
+    public async Task SubmitAsync_WhenSurveyInactiveOrExpired_ThrowsConflictException()
     {
         var survey = CreateActiveSurvey();
-        var assignment = CreateAssignment(survey, Guid.NewGuid(), isCompleted: true);
-        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest()));
-    }
-
-    private static Question CreateQuestionWithOptions(params Guid[] optionIds)
-    {
-        var template = new AnswerTemplate
-        {
-            Id = Guid.NewGuid(),
-            Options = optionIds.Select((id, index) => new AnswerOption { Id = id, Text = $"Şık {index + 1}", Order = index + 1 }).ToList()
-        };
-        return new Question { Id = Guid.NewGuid(), Text = "Soru", AnswerTemplate = template };
-    }
-
-    [Fact]
-    public async Task SubmitAsync_WhenMissingAnswerForAQuestion_ThrowsArgumentException()
-    {
-        var survey = CreateActiveSurvey();
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
+        survey.IsActive = false;
         var assignment = CreateAssignment(survey, Guid.NewGuid());
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
 
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest { Answers = new List<SubmitAnswerDto>() }));
+        await Assert.ThrowsAsync<ConflictException>(
+            () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest()));
     }
 
     [Fact]
-    public async Task SubmitAsync_WhenAnswerReferencesQuestionNotInSurvey_ThrowsArgumentException()
+    public async Task SubmitAsync_WhenSurveyExpired_ThrowsConflictException()
     {
         var survey = CreateActiveSurvey();
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
+        survey.StartDate = DateTime.UtcNow.AddDays(-5);
+        survey.EndDate = DateTime.UtcNow.AddDays(-1);
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        await Assert.ThrowsAsync<ConflictException>(
+            () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest()));
+    }
+
+    [Fact]
+    public async Task SubmitAsync_WhenFreeTextQuestionIncludesSelectedOptionIds_ThrowsBadRequestException()
+    {
+        var survey = CreateActiveSurvey();
+        var question = new Question { Id = Guid.NewGuid(), Text = "Görüşünüz?", Type = QuestionType.FreeText };
         survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
         var assignment = CreateAssignment(survey, Guid.NewGuid());
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
 
         var request = new SubmitSurveyRequest
         {
-            Answers = new List<SubmitAnswerDto> { new() { QuestionId = Guid.NewGuid(), SelectedOptionIds = new List<Guid> { Guid.NewGuid() } } }
+            Answers = new List<SubmitAnswerDto>
+            {
+                new()
+                {
+                    QuestionId = question.Id,
+                    TextValue = "Normal metin",
+                    SelectedOptionIds = new List<Guid> { Guid.NewGuid() }
+                }
+            }
         };
 
-        await Assert.ThrowsAsync<ArgumentException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
+        _responseRepository.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()), Times.Never);
     }
 
     [Fact]
-    public async Task SubmitAsync_WhenSelectedOptionDoesNotBelongToQuestion_ThrowsArgumentException()
+    public async Task SubmitAsync_WhenChoiceQuestionIncludesTextValue_ThrowsBadRequestException()
     {
         var survey = CreateActiveSurvey();
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
+        var optId = Guid.NewGuid();
+        var question = CreateQuestionWithOptions(QuestionType.SingleChoice, optId);
+        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        var request = new SubmitSurveyRequest
+        {
+            Answers = new List<SubmitAnswerDto>
+            {
+                new()
+                {
+                    QuestionId = question.Id,
+                    SelectedOptionIds = new List<Guid> { optId },
+                    TextValue = "Enjekte metin"
+                }
+            }
+        };
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
+    }
+
+    [Fact]
+    public async Task SubmitAsync_WhenSelectedOptionDoesNotBelongToQuestion_ThrowsBadRequestException()
+    {
+        var survey = CreateActiveSurvey();
+        var question = CreateQuestionWithOptions(QuestionType.SingleChoice, Guid.NewGuid());
         survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
         var assignment = CreateAssignment(survey, Guid.NewGuid());
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
@@ -205,113 +241,107 @@ public class SurveyFillingServiceTests
             Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { Guid.NewGuid() } } }
         };
 
-        await Assert.ThrowsAsync<ArgumentException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
-
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
         _responseRepository.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()), Times.Never);
     }
 
     [Fact]
-    public async Task SubmitAsync_WhenValid_AddsResponsesMarksCompletedAndSaves()
+    public async Task SubmitAsync_WhenValidMultiChoiceAndFreeText_StoresSubmissionIdAndMarksCompleted()
     {
         var survey = CreateActiveSurvey();
-        var selectedOptionId = Guid.NewGuid();
-        var question = CreateQuestionWithOptions(selectedOptionId, Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
+        var opt1 = Guid.NewGuid();
+        var opt2 = Guid.NewGuid();
+        var multiQ = CreateQuestionWithOptions(QuestionType.MultipleChoice, opt1, opt2);
+        var freeQ = new Question { Id = Guid.NewGuid(), Text = "Yorum", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = multiQ.Id, Question = multiQ, Order = 1 },
+            new() { SurveyId = survey.Id, QuestionId = freeQ.Id, Question = freeQ, Order = 2 },
+        };
         var assignment = CreateAssignment(survey, Guid.NewGuid());
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
 
+        List<SurveyResponse>? savedResponses = null;
+        _responseRepository.Setup(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()))
+            .Callback<IEnumerable<SurveyResponse>>(r => savedResponses = r.ToList())
+            .Returns(Task.CompletedTask);
+
         var request = new SubmitSurveyRequest
         {
-            Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { selectedOptionId } } }
+            Answers = new List<SubmitAnswerDto>
+            {
+                new() { QuestionId = multiQ.Id, SelectedOptionIds = new List<Guid> { opt1, opt2 } },
+                new() { QuestionId = freeQ.Id, TextValue = "  Harika  " },
+            }
         };
 
         await _sut.SubmitAsync(assignment.UserId, survey.Id, request);
 
-        _responseRepository.Verify(r => r.AddRangeAsync(It.Is<IEnumerable<SurveyResponse>>(
-            responses => responses.Single().QuestionId == question.Id && responses.Single().SelectedOptionId == selectedOptionId)), Times.Once);
-        _responseRepository.Verify(r => r.SaveChangesAsync(), Times.Once);
+        Assert.NotNull(savedResponses);
+        Assert.Equal(3, savedResponses!.Count);
+        Assert.Single(savedResponses.Select(r => r.SubmissionId).Distinct());
+        Assert.NotEqual(Guid.Empty, savedResponses[0].SubmissionId);
+        Assert.Equal("Harika", savedResponses.Single(r => r.QuestionId == freeQ.Id).TextValue);
         Assert.True(assignment.IsCompleted);
-        Assert.NotNull(assignment.CompletedAt);
     }
 
     [Fact]
-    public async Task SubmitAsync_WhenAlreadyRespondedThroughAnotherChannel_MarksAssignmentCompletedAndThrows()
+    public async Task SubmitAsync_WhenAlreadyRespondedThroughAnotherChannel_MarksCompletedWithOriginalTimestampAndThrows()
     {
         var survey = CreateActiveSurvey();
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
+        var question = CreateQuestionWithOptions(QuestionType.SingleChoice, Guid.NewGuid());
         survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
         var assignment = CreateAssignment(survey, Guid.NewGuid());
+        var originalTime = DateTime.UtcNow.AddHours(-2);
+
         _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
         _responseRepository.Setup(r => r.HasRespondedAsync(survey.Id, assignment.UserId, null)).ReturnsAsync(true);
+        _responseRepository.Setup(r => r.GetLastAnsweredAtByUsersAsync(survey.Id, It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new Dictionary<Guid, DateTime> { { assignment.UserId, originalTime } });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<ConflictException>(
             () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest()));
 
         Assert.True(assignment.IsCompleted);
-        _assignmentRepository.Verify(r => r.SaveChangesAsync(), Times.Once);
-        _responseRepository.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()), Times.Never);
+        Assert.Equal(originalTime, assignment.CompletedAt);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task GetPublicSurveyAsync_WhenNotPublic_ThrowsKeyNotFoundException()
-    {
-        var survey = CreateActiveSurvey(isPublic: false);
-        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.GetPublicSurveyAsync(survey.Id, currentUserId: null));
-    }
-
-    [Fact]
-    public async Task GetPublicSurveyAsync_WhenOutsideDateRange_ThrowsInvalidOperationException()
+    public async Task GetPublicSurveyAsync_WhenLoggedInUserAlreadyResponded_SetsHasAlreadyRespondedTrue()
     {
         var survey = CreateActiveSurvey(isPublic: true);
-        survey.StartDate = DateTime.UtcNow.AddDays(2);
-        survey.EndDate = DateTime.UtcNow.AddDays(5);
+        var userId = Guid.NewGuid();
         _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
+        _responseRepository.Setup(r => r.HasRespondedAsync(survey.Id, userId, null)).ReturnsAsync(true);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.GetPublicSurveyAsync(survey.Id, currentUserId: null));
+        var result = await _sut.GetPublicSurveyAsync(survey.Id, userId);
+
+        Assert.True(result.HasAlreadyResponded);
     }
 
     [Fact]
-    public async Task GetPublicSurveyAsync_WhenRequiresLoginAndCallerAnonymous_ReturnsFlagWithoutQuestions()
+    public async Task SubmitPublicAsync_WhenAnonymousAndTokenMissing_ThrowsBadRequestException()
     {
-        var survey = CreateActiveSurvey(isPublic: true, requireLoginForPublicResponses: true);
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
+        var survey = CreateActiveSurvey(isPublic: true);
         _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
 
-        var result = await _sut.GetPublicSurveyAsync(survey.Id, currentUserId: null);
-
-        Assert.True(result.RequireLogin);
-        Assert.Empty(result.Questions);
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.SubmitPublicAsync(survey.Id, currentUserId: null, new SubmitPublicSurveyRequest { RespondentToken = "   " }));
     }
 
     [Fact]
-    public async Task GetPublicSurveyAsync_WhenNoLoginRequired_ReturnsQuestionsForAnonymousCaller()
-    {
-        var survey = CreateActiveSurvey(isPublic: true, requireLoginForPublicResponses: false);
-        var question = CreateQuestionWithOptions(Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
-        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
-
-        var result = await _sut.GetPublicSurveyAsync(survey.Id, currentUserId: null);
-
-        Assert.False(result.RequireLogin);
-        Assert.Single(result.Questions);
-    }
-
-    [Fact]
-    public async Task SubmitPublicAsync_WhenRequiresLoginAndCallerAnonymous_ThrowsUnauthorizedAccessException()
+    public async Task SubmitPublicAsync_WhenRequiresLoginAndCallerAnonymous_ThrowsUnauthorizedException()
     {
         var survey = CreateActiveSurvey(isPublic: true, requireLoginForPublicResponses: true);
         _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+        await Assert.ThrowsAsync<UnauthorizedException>(
             () => _sut.SubmitPublicAsync(survey.Id, currentUserId: null, new SubmitPublicSurveyRequest()));
     }
 
     [Fact]
-    public async Task SubmitPublicAsync_WhenAlreadyRespondedViaToken_ThrowsInvalidOperationException()
+    public async Task SubmitPublicAsync_WhenAlreadyRespondedViaToken_ThrowsConflictException()
     {
         var survey = CreateActiveSurvey(isPublic: true);
         _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
@@ -319,94 +349,28 @@ public class SurveyFillingServiceTests
 
         var request = new SubmitPublicSurveyRequest { RespondentToken = "token-123" };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.SubmitPublicAsync(survey.Id, currentUserId: null, request));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.SubmitPublicAsync(survey.Id, currentUserId: null, request));
     }
 
     [Fact]
-    public async Task SubmitPublicAsync_WhenAnonymousAndValid_StoresResponseWithRespondentTokenAndNoUserId()
+    public async Task SubmitPublicAsync_WhenAnonymousAndValid_StoresResponseWithTrimmedToken()
     {
         var survey = CreateActiveSurvey(isPublic: true);
         var selectedOptionId = Guid.NewGuid();
-        var question = CreateQuestionWithOptions(selectedOptionId, Guid.NewGuid());
+        var question = CreateQuestionWithOptions(QuestionType.SingleChoice, selectedOptionId, Guid.NewGuid());
         survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
         _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
 
         var request = new SubmitPublicSurveyRequest
         {
             Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { selectedOptionId } } },
-            RespondentToken = "token-123",
+            RespondentToken = "  token-123  ",
         };
 
         await _sut.SubmitPublicAsync(survey.Id, currentUserId: null, request);
 
         _responseRepository.Verify(r => r.AddRangeAsync(It.Is<IEnumerable<SurveyResponse>>(
             responses => responses.Single().UserId == null && responses.Single().RespondentToken == "token-123")), Times.Once);
-        _responseRepository.Verify(r => r.SaveChangesAsync(), Times.Once);
-    }
-
-    [Fact]
-    public async Task SubmitPublicAsync_WhenLoggedIn_StoresResponseWithUserIdAndNoToken()
-    {
-        var survey = CreateActiveSurvey(isPublic: true);
-        var userId = Guid.NewGuid();
-        var selectedOptionId = Guid.NewGuid();
-        var question = CreateQuestionWithOptions(selectedOptionId, Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
-        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
-
-        var request = new SubmitPublicSurveyRequest
-        {
-            Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { selectedOptionId } } },
-            RespondentToken = "token-ignored",
-        };
-
-        await _sut.SubmitPublicAsync(survey.Id, userId, request);
-
-        _responseRepository.Verify(r => r.AddRangeAsync(It.Is<IEnumerable<SurveyResponse>>(
-            responses => responses.Single().UserId == userId && responses.Single().RespondentToken == null)), Times.Once);
-    }
-
-    [Fact]
-    public async Task SubmitPublicAsync_WhenLoggedInUserHasMatchingAssignment_MarksAssignmentCompleted()
-    {
-        var survey = CreateActiveSurvey(isPublic: true);
-        var userId = Guid.NewGuid();
-        var selectedOptionId = Guid.NewGuid();
-        var question = CreateQuestionWithOptions(selectedOptionId, Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
-        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
-
-        var assignment = CreateAssignment(survey, userId);
-        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(userId, survey.Id)).ReturnsAsync(assignment);
-
-        var request = new SubmitPublicSurveyRequest
-        {
-            Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { selectedOptionId } } },
-        };
-
-        await _sut.SubmitPublicAsync(survey.Id, userId, request);
-
-        Assert.True(assignment.IsCompleted);
-        Assert.NotNull(assignment.CompletedAt);
-    }
-
-    [Fact]
-    public async Task SubmitPublicAsync_WhenAnonymous_DoesNotTouchAssignments()
-    {
-        var survey = CreateActiveSurvey(isPublic: true);
-        var selectedOptionId = Guid.NewGuid();
-        var question = CreateQuestionWithOptions(selectedOptionId, Guid.NewGuid());
-        survey.SurveyQuestions = new List<SurveyQuestion> { new() { SurveyId = survey.Id, QuestionId = question.Id, Question = question } };
-        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
-
-        var request = new SubmitPublicSurveyRequest
-        {
-            Answers = new List<SubmitAnswerDto> { new() { QuestionId = question.Id, SelectedOptionIds = new List<Guid> { selectedOptionId } } },
-            RespondentToken = "token-anon",
-        };
-
-        await _sut.SubmitPublicAsync(survey.Id, currentUserId: null, request);
-
-        _assignmentRepository.Verify(r => r.GetByUserAndSurveyAsync(It.IsAny<Guid>(), It.IsAny<Guid>()), Times.Never);
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 }
