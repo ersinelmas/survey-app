@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-    Box, Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-    Paper, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, TextField,
-    Typography, Autocomplete, Chip, Switch, FormControlLabel, Alert, TablePagination,
-    useMediaQuery, useTheme,
+    Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+    Divider, FormControlLabel, Grid, IconButton, InputAdornment, Paper, Stack, Switch, Table,
+    TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField,
+    Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
-import { Add, Edit, Delete, Assessment, Link as LinkIcon } from '@mui/icons-material';
+import {
+    Add, ArrowDownward, ArrowUpward, Assessment, AssignmentOutlined, Check, Clear, Close,
+    Delete, Edit, Link as LinkIcon, Public, Search,
+} from '@mui/icons-material';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
+import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import ResponsiveListCard from '../components/ResponsiveListCard';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { CardGridSkeleton, TableSkeleton } from '../components/LoadingSkeletons';
 import { getSurveysPaged, createSurvey, updateSurvey, deleteSurvey } from '../api/surveyApi';
 import { getQuestions } from '../api/questionApi';
 import { searchUsers } from '../api/userApi';
@@ -22,12 +27,15 @@ import { useCrudPage } from '../hooks/useCrudPage';
 import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
 import { fontFamilyMono } from '../theme';
-import { formatDate, getLocalTodayDateString } from '../utils/date';
+import { addDaysToDateString, formatDate, getLocalTodayDateString } from '../utils/date';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface QuestionOptionItem {
     id: string;
     text: string;
 }
+
+type SurveyFilter = 'all' | 'active' | 'inactive' | 'public';
 
 function getDateStatusLabel(survey: Survey, todayStr: string): string | null {
     const todayDate = new Date(`${todayStr}T00:00:00Z`);
@@ -39,10 +47,17 @@ function getDateStatusLabel(survey: Survey, todayStr: string): string | null {
 }
 
 function SurveysPage() {
+    useDocumentTitle('Anketler');
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const navigate = useNavigate();
+    const location = useLocation();
+    const shouldOpenCreate = Boolean((location.state as { openCreate?: boolean } | null)?.openCreate);
     const { showError, showSuccess } = useSnackbar();
+
+    const today = getLocalTodayDateString();
+    const defaultEnd = addDaysToDateString(today, 7);
+
     const {
         items: surveys, loading, page, setPage, pageSize, setPageSize, totalCount,
         dialogOpen, setDialogOpen, editingId, setEditingId,
@@ -52,13 +67,19 @@ function SurveysPage() {
         fetchPage: getSurveysPaged,
         remove: deleteSurvey,
         deleteConfirmMessage: 'Bu anketi silmek istediğinize emin misiniz?',
+        deleteSuccessMessage: 'Anket silindi.',
+        initialDialogOpen: shouldOpenCreate,
     });
+
     const [questions, setQuestions] = useState<Question[]>([]);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [statusFilter, setStatusFilter] = useState<SurveyFilter>('all');
+    const [copiedId, setCopiedId] = useState<string | null>(null);
 
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    const [startDate, setStartDate] = useState(shouldOpenCreate ? today : '');
+    const [endDate, setEndDate] = useState(shouldOpenCreate ? defaultEnd : '');
     const [isActive, setIsActive] = useState(true);
     const [isPublic, setIsPublic] = useState(false);
     const [requireLoginForPublicResponses, setRequireLoginForPublicResponses] = useState(false);
@@ -68,7 +89,11 @@ function SurveysPage() {
     const [userSearchResults, setUserSearchResults] = useState<UserSearchResult[]>([]);
     const [userSearchLoading, setUserSearchLoading] = useState(false);
 
-    const today = getLocalTodayDateString();
+    useEffect(() => {
+        if (shouldOpenCreate) {
+            navigate(location.pathname, { replace: true, state: null });
+        }
+    }, [shouldOpenCreate, navigate, location.pathname]);
 
     useEffect(() => {
         const query = userSearchInput.trim();
@@ -105,16 +130,6 @@ function SurveysPage() {
         };
     }, [userSearchInput, showError]);
 
-    const copyPublicLink = async (surveyId: string) => {
-        const link = `${window.location.origin}/public/surveys/${surveyId}`;
-        try {
-            await navigator.clipboard.writeText(link);
-            showSuccess('Link kopyalandı.');
-        } catch {
-            showError('Link kopyalanamadı.');
-        }
-    };
-
     useEffect(() => {
         let active = true;
         getQuestions()
@@ -129,12 +144,37 @@ function SurveysPage() {
         };
     }, [showError]);
 
+    const filteredSurveys = useMemo(() => {
+        const q = searchQuery.trim().toLocaleLowerCase('tr');
+        return surveys.filter((survey) => {
+            if (statusFilter === 'active' && !survey.isActive) return false;
+            if (statusFilter === 'inactive' && survey.isActive) return false;
+            if (statusFilter === 'public' && !survey.isPublic) return false;
+            if (!q) return true;
+            return survey.title.toLocaleLowerCase('tr').includes(q);
+        });
+    }, [surveys, searchQuery, statusFilter]);
+
+    const copyPublicLink = async (surveyId: string) => {
+        const link = `${window.location.origin}/public/surveys/${surveyId}`;
+        try {
+            await navigator.clipboard.writeText(link);
+            setCopiedId(surveyId);
+            showSuccess('Herkese açık anket linki kopyalandı.');
+            setTimeout(() => {
+                setCopiedId((prev) => (prev === surveyId ? null : prev));
+            }, 2000);
+        } catch {
+            showError('Link kopyalanamadı.');
+        }
+    };
+
     const openCreateDialog = () => {
         setEditingId(null);
         setTitle('');
         setDescription('');
-        setStartDate('');
-        setEndDate('');
+        setStartDate(today);
+        setEndDate(defaultEnd);
         setIsActive(true);
         setIsPublic(false);
         setRequireLoginForPublicResponses(false);
@@ -172,6 +212,25 @@ function SurveysPage() {
         setDialogOpen(true);
     };
 
+    const moveSelectedQuestion = (index: number, direction: -1 | 1) => {
+        const target = index + direction;
+        if (target < 0 || target >= selectedQuestions.length) return;
+        const copy = [...selectedQuestions];
+        const [item] = copy.splice(index, 1);
+        copy.splice(target, 0, item);
+        setSelectedQuestions(copy);
+    };
+
+    const removeSelectedQuestion = (questionId: string) => {
+        setSelectedQuestions((prev) => prev.filter((q) => q.id !== questionId));
+    };
+
+    const applyDurationDays = (days: number) => {
+        const base = startDate || today;
+        if (!startDate) setStartDate(base);
+        setEndDate(addDaysToDateString(base, days));
+    };
+
     const handleSave = () => {
         if (!startDate || !endDate) {
             setError('Lütfen başlangıç ve bitiş tarihlerini seçin.');
@@ -181,185 +240,303 @@ function SurveysPage() {
             setError('En az bir soru seçmelisiniz.');
             return;
         }
-        runSave(async () => {
-            const payload = {
-                title,
-                description,
-                startDate: `${startDate}T00:00:00.000Z`,
-                endDate: `${endDate}T23:59:59.999Z`,
-                isActive,
-                isPublic,
-                requireLoginForPublicResponses: isPublic && requireLoginForPublicResponses,
-                questionIds: selectedQuestions.map((q) => q.id),
-                assignedUserIds: selectedUsers.map((u) => u.id),
-            };
-            if (editingId) {
-                await updateSurvey(editingId, payload);
-            } else {
-                await createSurvey(payload);
-            }
-        });
+        runSave(
+            async () => {
+                const payload = {
+                    title,
+                    description,
+                    startDate: `${startDate}T00:00:00.000Z`,
+                    endDate: `${endDate}T23:59:59.999Z`,
+                    isActive,
+                    isPublic,
+                    requireLoginForPublicResponses: isPublic && requireLoginForPublicResponses,
+                    questionIds: selectedQuestions.map((q) => q.id),
+                    assignedUserIds: selectedUsers.map((u) => u.id),
+                };
+                if (editingId) {
+                    await updateSurvey(editingId, payload);
+                } else {
+                    await createSurvey(payload);
+                }
+            },
+            editingId ? 'Anket güncellendi.' : 'Anket oluşturuldu.'
+        );
     };
 
-    const renderActions = (survey: Survey) => (
-        <>
-            {survey.isPublic && (
-                <IconButton
-                    onClick={() => copyPublicLink(survey.id)}
-                    aria-label={`${survey.title} herkese açık linkini kopyala`}
-                    title="Herkese açık linki kopyala"
-                >
-                    <LinkIcon fontSize="small" />
-                </IconButton>
-            )}
-            <IconButton aria-label={`${survey.title} raporunu görüntüle`} onClick={() => navigate(`/surveys/${survey.id}/report`)}>
-                <Assessment fontSize="small" />
-            </IconButton>
-            <IconButton aria-label={`${survey.title} anketini düzenle`} onClick={() => openEditDialog(survey)}>
-                <Edit fontSize="small" />
-            </IconButton>
-            <IconButton aria-label={`${survey.title} anketini sil`} onClick={() => requestDelete(survey.id)}>
-                <Delete fontSize="small" />
-            </IconButton>
-        </>
-    );
+    const renderStatusChips = (survey: Survey) => {
+        const dateStatus = getDateStatusLabel(survey, today);
+        return (
+            <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                <Chip
+                    label={survey.isActive ? 'Aktif' : 'Pasif'}
+                    color={survey.isActive ? 'success' : 'default'}
+                    size="small"
+                />
+                {survey.isPublic && (
+                    <Chip
+                        icon={<Public sx={{ fontSize: 14 }} />}
+                        label="Herkese Açık"
+                        color="secondary"
+                        variant="outlined"
+                        size="small"
+                    />
+                )}
+                {dateStatus && (
+                    <Chip
+                        label={dateStatus}
+                        color="warning"
+                        variant="outlined"
+                        size="small"
+                    />
+                )}
+            </Box>
+        );
+    };
+
+    const renderActions = (survey: Survey) => {
+        const isCopied = copiedId === survey.id;
+        return (
+            <>
+                {survey.isPublic && (
+                    <Tooltip title={isCopied ? 'Kopyalandı!' : 'Herkese açık linki kopyala'}>
+                        <IconButton
+                            size="small"
+                            color={isCopied ? 'secondary' : 'default'}
+                            onClick={() => copyPublicLink(survey.id)}
+                            aria-label={`${survey.title} herkese açık linkini kopyala`}
+                        >
+                            {isCopied ? <Check fontSize="small" /> : <LinkIcon fontSize="small" />}
+                        </IconButton>
+                    </Tooltip>
+                )}
+                <Tooltip title="Raporu görüntüle">
+                    <IconButton
+                        size="small"
+                        aria-label={`${survey.title} raporunu görüntüle`}
+                        onClick={() => navigate(`/surveys/${survey.id}/report`)}
+                    >
+                        <Assessment fontSize="small" />
+                    </IconButton>
+                </Tooltip>
+                <Tooltip title="Düzenle">
+                    <IconButton
+                        size="small"
+                        aria-label={`${survey.title} anketini düzenle`}
+                        onClick={() => openEditDialog(survey)}
+                    >
+                        <Edit fontSize="small" />
+                    </IconButton>
+                </Tooltip>
+                <Tooltip title="Sil">
+                    <IconButton
+                        size="small"
+                        aria-label={`${survey.title} anketini sil`}
+                        onClick={() => requestDelete(survey.id)}
+                        sx={{ '&:hover': { color: 'error.main' } }}
+                    >
+                        <Delete fontSize="small" />
+                    </IconButton>
+                </Tooltip>
+            </>
+        );
+    };
 
     const questionOptions: QuestionOptionItem[] = questions.map((q) => ({ id: q.id, text: q.text }));
+    const hasActiveFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
 
     return (
         <Layout>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1, mb: 2 }}>
-                <Typography variant="h5" component="h1">Anketler</Typography>
-                <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
-                    Yeni Anket
-                </Button>
-            </Box>
+            <PageHeader
+                title="Anketler"
+                subtitle="Anketlerinizi yayınlayın, katılımcı atayın ve sonuç raporlarını inceleyin."
+                badge={!loading && totalCount > 0 ? <Chip label={`${totalCount} anket`} size="small" /> : undefined}
+                action={
+                    <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
+                        Yeni Anket
+                    </Button>
+                }
+            />
+
+            {!loading && totalCount > 0 && (
+                <Box
+                    sx={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 1.5,
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        mb: 2,
+                    }}
+                >
+                    <TextField
+                        size="small"
+                        placeholder="Anket başlığı ara..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        sx={{ minWidth: { xs: '100%', sm: 260 } }}
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <Search fontSize="small" color="action" />
+                                    </InputAdornment>
+                                ),
+                                endAdornment: searchQuery ? (
+                                    <InputAdornment position="end">
+                                        <IconButton
+                                            size="small"
+                                            aria-label="Aramayı temizle"
+                                            onClick={() => setSearchQuery('')}
+                                        >
+                                            <Clear fontSize="small" />
+                                        </IconButton>
+                                    </InputAdornment>
+                                ) : undefined,
+                            },
+                        }}
+                    />
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        {(
+                            [
+                                { value: 'all', label: 'Tümü' },
+                                { value: 'active', label: 'Aktif' },
+                                { value: 'inactive', label: 'Pasif' },
+                                { value: 'public', label: 'Herkese Açık' },
+                            ] as { value: SurveyFilter; label: string }[]
+                        ).map((filter) => (
+                            <Chip
+                                key={filter.value}
+                                label={filter.label}
+                                size="small"
+                                clickable
+                                color={statusFilter === filter.value ? 'secondary' : 'default'}
+                                variant={statusFilter === filter.value ? 'filled' : 'outlined'}
+                                onClick={() => setStatusFilter(filter.value)}
+                            />
+                        ))}
+                    </Stack>
+                </Box>
+            )}
 
             {loading ? (
-                <Typography color="text.secondary">Yükleniyor...</Typography>
+                isMobile ? <CardGridSkeleton count={3} /> : <TableSkeleton rows={5} columns={5} />
             ) : totalCount === 0 ? (
-                <EmptyState message="Henüz bir anket oluşturulmamış." />
+                <EmptyState
+                    icon={<AssignmentOutlined />}
+                    title="Henüz bir anket oluşturulmamış"
+                    description="Sorularınızı bir araya getirip ilk anketinizi yayınlayın."
+                    actionLabel="İlk Anketi Oluştur"
+                    onAction={openCreateDialog}
+                />
+            ) : filteredSurveys.length === 0 && hasActiveFilter ? (
+                <EmptyState
+                    icon={<Search />}
+                    title="Eşleşen anket bulunamadı"
+                    description="Bu sayfadaki kayıtlarda arama veya durum filtrenize uyan anket yok."
+                    actionLabel="Filtreyi Temizle"
+                    onAction={() => {
+                        setSearchQuery('');
+                        setStatusFilter('all');
+                    }}
+                />
             ) : (
                 <>
                     {isMobile ? (
                         <Box>
-                            {surveys.map((survey) => {
-                                const dateStatus = getDateStatusLabel(survey, today);
-                                return (
-                                    <ResponsiveListCard
-                                        key={survey.id}
-                                        title={survey.title}
-                                        fields={[
-                                            {
-                                                label: 'TARİH ARALIĞI',
-                                                value: (
-                                                    <Typography sx={{ fontFamily: fontFamilyMono, fontSize: '0.8125rem' }}>
-                                                        {formatDate(survey.startDate)} - {formatDate(survey.endDate)}
-                                                    </Typography>
-                                                ),
-                                            },
-                                            {
-                                                label: 'DURUM',
-                                                value: (
-                                                    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                                                        <Chip
-                                                            label={survey.isActive ? 'Aktif' : 'Pasif'}
-                                                            color={survey.isActive ? 'success' : 'default'}
-                                                            size="small"
-                                                        />
-                                                        {dateStatus && (
-                                                            <Chip
-                                                                label={dateStatus}
-                                                                color="warning"
-                                                                variant="outlined"
-                                                                size="small"
-                                                            />
-                                                        )}
-                                                    </Box>
-                                                ),
-                                            },
-                                            {
-                                                label: 'SORU / KULLANICI',
-                                                value: `${survey.questions.length} soru / ${survey.assignedUsers.length} kullanıcı`,
-                                            },
-                                        ]}
-                                        actions={renderActions(survey)}
-                                    />
-                                );
-                            })}
+                            {filteredSurveys.map((survey) => (
+                                <ResponsiveListCard
+                                    key={survey.id}
+                                    title={survey.title}
+                                    fields={[
+                                        {
+                                            label: 'TARİH ARALIĞI',
+                                            value: (
+                                                <Typography sx={{ fontFamily: fontFamilyMono, fontSize: '0.8125rem' }}>
+                                                    {formatDate(survey.startDate)} - {formatDate(survey.endDate)}
+                                                </Typography>
+                                            ),
+                                        },
+                                        {
+                                            label: 'DURUM',
+                                            value: (
+                                                <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                                    {renderStatusChips(survey)}
+                                                </Box>
+                                            ),
+                                        },
+                                        {
+                                            label: 'SORU / KULLANICI',
+                                            value: `${survey.questions.length} soru · ${survey.assignedUsers.length} kişi`,
+                                        },
+                                    ]}
+                                    actions={renderActions(survey)}
+                                />
+                            ))}
+                            <Paper sx={{ mt: 1.5 }}>
+                                <TablePagination
+                                    component="div"
+                                    count={totalCount}
+                                    page={page - 1}
+                                    onPageChange={(_, newPage) => setPage(newPage + 1)}
+                                    rowsPerPage={pageSize}
+                                    onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
+                                    rowsPerPageOptions={[10, 20, 50]}
+                                    labelRowsPerPage="Sayfa başına"
+                                    labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+                                    sx={{ '& .MuiTablePagination-toolbar': { flexWrap: 'wrap', justifyContent: 'flex-end' } }}
+                                />
+                            </Paper>
                         </Box>
                     ) : (
-                        <TableContainer component={Paper}>
-                            <Table sx={{ minWidth: 650 }}>
-                                <TableHead>
-                                    <TableRow>
-                                        <TableCell>BAŞLIK</TableCell>
-                                        <TableCell>TARİH ARALIĞI</TableCell>
-                                        <TableCell>DURUM</TableCell>
-                                        <TableCell>SORU / KULLANICI</TableCell>
-                                        <TableCell align="right">İŞLEMLER</TableCell>
-                                    </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                    {surveys.map((survey) => {
-                                        const dateStatus = getDateStatusLabel(survey, today);
-                                        return (
+                        <Paper sx={{ overflow: 'hidden' }}>
+                            <TableContainer>
+                                <Table sx={{ minWidth: 680 }}>
+                                    <TableHead>
+                                        <TableRow>
+                                            <TableCell>Başlık</TableCell>
+                                            <TableCell>Tarih Aralığı</TableCell>
+                                            <TableCell>Durum</TableCell>
+                                            <TableCell>Kapsam</TableCell>
+                                            <TableCell align="right">İşlemler</TableCell>
+                                        </TableRow>
+                                    </TableHead>
+                                    <TableBody>
+                                        {filteredSurveys.map((survey) => (
                                             <TableRow key={survey.id}>
-                                                <TableCell>{survey.title}</TableCell>
-                                                <TableCell sx={{ fontFamily: fontFamilyMono, fontSize: '0.8125rem' }}>
+                                                <TableCell sx={{ fontWeight: 500 }}>{survey.title}</TableCell>
+                                                <TableCell sx={{ fontFamily: fontFamilyMono, fontSize: '0.8125rem', whiteSpace: 'nowrap' }}>
                                                     {formatDate(survey.startDate)} - {formatDate(survey.endDate)}
                                                 </TableCell>
-                                                <TableCell>
-                                                    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-                                                        <Chip
-                                                            label={survey.isActive ? 'Aktif' : 'Pasif'}
-                                                            color={survey.isActive ? 'success' : 'default'}
-                                                            size="small"
-                                                        />
-                                                        {dateStatus && (
-                                                            <Chip
-                                                                label={dateStatus}
-                                                                color="warning"
-                                                                variant="outlined"
-                                                                size="small"
-                                                            />
-                                                        )}
-                                                    </Box>
+                                                <TableCell>{renderStatusChips(survey)}</TableCell>
+                                                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                                    {survey.questions.length} soru · {survey.assignedUsers.length} kişi
                                                 </TableCell>
-                                                <TableCell>
-                                                    {survey.questions.length} soru / {survey.assignedUsers.length} kullanıcı
+                                                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                                    {renderActions(survey)}
                                                 </TableCell>
-                                                <TableCell align="right">{renderActions(survey)}</TableCell>
                                             </TableRow>
-                                        );
-                                    })}
-                                </TableBody>
-                            </Table>
-                        </TableContainer>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </TableContainer>
+                            <Divider />
+                            <TablePagination
+                                component="div"
+                                count={totalCount}
+                                page={page - 1}
+                                onPageChange={(_, newPage) => setPage(newPage + 1)}
+                                rowsPerPage={pageSize}
+                                onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
+                                rowsPerPageOptions={[10, 20, 50]}
+                                labelRowsPerPage="Sayfa başına"
+                                labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+                            />
+                        </Paper>
                     )}
-                    <Paper sx={{ mt: { xs: 1.5, sm: 0 } }}>
-                        <TablePagination
-                            component="div"
-                            count={totalCount}
-                            page={page - 1}
-                            onPageChange={(_, newPage) => setPage(newPage + 1)}
-                            rowsPerPage={pageSize}
-                            onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
-                            rowsPerPageOptions={[10, 20, 50]}
-                            labelRowsPerPage="Sayfa başına"
-                            labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
-                            sx={{
-                                '& .MuiTablePagination-toolbar': {
-                                    flexWrap: 'wrap',
-                                    justifyContent: 'flex-end',
-                                },
-                            }}
-                        />
-                    </Paper>
                 </>
             )}
 
-            <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
+            <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="md">
                 <DialogTitle>{editingId ? 'Anketi Düzenle' : 'Yeni Anket'}</DialogTitle>
                 <DialogContent>
                     <TextField
@@ -378,50 +555,80 @@ function SurveysPage() {
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
                     />
-                    <TextField
-                        label="Başlangıç Tarihi"
-                        type="date"
-                        fullWidth
-                        margin="normal"
-                        slotProps={{
-                            inputLabel: { shrink: true },
-                            htmlInput: { min: editingId ? undefined : today },
-                        }}
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                    />
-                    <TextField
-                        label="Bitiş Tarihi"
-                        type="date"
-                        fullWidth
-                        margin="normal"
-                        slotProps={{
-                            inputLabel: { shrink: true },
-                            htmlInput: { min: editingId ? startDate || undefined : startDate > today ? startDate : today },
-                        }}
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                    />
-                    <FormControlLabel
-                        control={<Switch checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
-                        label="Aktif"
-                    />
-                    <FormControlLabel
-                        control={<Switch checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />}
-                        label="Herkese açık link ile paylaş"
-                    />
-                    {isPublic && (
-                        <FormControlLabel
-                            sx={{ ml: 2 }}
-                            control={
-                                <Switch
-                                    checked={requireLoginForPublicResponses}
-                                    onChange={(e) => setRequireLoginForPublicResponses(e.target.checked)}
+
+                    <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                            <TextField
+                                label="Başlangıç Tarihi"
+                                type="date"
+                                fullWidth
+                                slotProps={{
+                                    inputLabel: { shrink: true },
+                                    htmlInput: { min: editingId ? undefined : today },
+                                }}
+                                value={startDate}
+                                onChange={(e) => setStartDate(e.target.value)}
+                            />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                            <TextField
+                                label="Bitiş Tarihi"
+                                type="date"
+                                fullWidth
+                                slotProps={{
+                                    inputLabel: { shrink: true },
+                                    htmlInput: { min: editingId ? startDate || undefined : startDate > today ? startDate : today },
+                                }}
+                                value={endDate}
+                                onChange={(e) => setEndDate(e.target.value)}
+                            />
+                        </Grid>
+                    </Grid>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, mb: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <Typography variant="caption" color="text.secondary">
+                            Hızlı süre:
+                        </Typography>
+                        {[7, 14, 30].map((days) => (
+                            <Chip
+                                key={days}
+                                label={`+${days} gün`}
+                                size="small"
+                                variant="outlined"
+                                clickable
+                                onClick={() => applyDurationDays(days)}
+                            />
+                        ))}
+                    </Stack>
+
+                    <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1, fontWeight: 600 }}>
+                            Yayın & Erişim Ayarları
+                        </Typography>
+                        <Stack spacing={0.5}>
+                            <FormControlLabel
+                                control={<Switch color="secondary" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
+                                label="Aktif (katılımcılar yanıt gönderebilir)"
+                            />
+                            <FormControlLabel
+                                control={<Switch color="secondary" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />}
+                                label="Herkese açık link ile paylaş"
+                            />
+                            {isPublic && (
+                                <FormControlLabel
+                                    sx={{ pl: 3 }}
+                                    control={
+                                        <Switch
+                                            color="secondary"
+                                            checked={requireLoginForPublicResponses}
+                                            onChange={(e) => setRequireLoginForPublicResponses(e.target.checked)}
+                                        />
+                                    }
+                                    label="Yanıtlamak için üyelik gerektir"
                                 />
-                            }
-                            label="Yanıtlamak için üyelik gerektir"
-                        />
-                    )}
+                            )}
+                        </Stack>
+                    </Paper>
+
                     <Autocomplete
                         multiple
                         options={questionOptions}
@@ -430,9 +637,82 @@ function SurveysPage() {
                         value={selectedQuestions}
                         onChange={(_, newValue) => setSelectedQuestions(newValue)}
                         renderInput={(params) => (
-                            <TextField {...params} label="Sorular (seçim sırası = anket sırası)" margin="normal" />
+                            <TextField {...params} label="Sorular" margin="normal" placeholder="Listeden soru seçin..." />
                         )}
                     />
+
+                    {selectedQuestions.length > 0 && (
+                        <Paper variant="outlined" sx={{ p: 1.5, mt: 1, mb: 1.5, borderRadius: 2 }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1, fontWeight: 600 }}>
+                                Seçili Soru Sırası ({selectedQuestions.length})
+                            </Typography>
+                            <Stack spacing={0.75}>
+                                {selectedQuestions.map((question, idx) => (
+                                    <Box
+                                        key={question.id}
+                                        sx={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 1,
+                                            px: 1.25,
+                                            py: 0.75,
+                                            borderRadius: 1.5,
+                                            border: '1px solid',
+                                            borderColor: 'divider',
+                                        }}
+                                    >
+                                        <Typography
+                                            sx={{
+                                                fontFamily: fontFamilyMono,
+                                                fontSize: '0.75rem',
+                                                color: 'text.secondary',
+                                                flexShrink: 0,
+                                            }}
+                                        >
+                                            {String(idx + 1).padStart(2, '0')}
+                                        </Typography>
+                                        <Typography variant="body2" sx={{ flexGrow: 1, minWidth: 0 }} noWrap>
+                                            {question.text}
+                                        </Typography>
+                                        <Tooltip title="Yukarı taşı">
+                                            <span>
+                                                <IconButton
+                                                    size="small"
+                                                    aria-label={`${question.text} yukarı taşı`}
+                                                    onClick={() => moveSelectedQuestion(idx, -1)}
+                                                    disabled={idx === 0}
+                                                >
+                                                    <ArrowUpward fontSize="small" />
+                                                </IconButton>
+                                            </span>
+                                        </Tooltip>
+                                        <Tooltip title="Aşağı taşı">
+                                            <span>
+                                                <IconButton
+                                                    size="small"
+                                                    aria-label={`${question.text} aşağı taşı`}
+                                                    onClick={() => moveSelectedQuestion(idx, 1)}
+                                                    disabled={idx === selectedQuestions.length - 1}
+                                                >
+                                                    <ArrowDownward fontSize="small" />
+                                                </IconButton>
+                                            </span>
+                                        </Tooltip>
+                                        <Tooltip title="Çıkar">
+                                            <IconButton
+                                                size="small"
+                                                aria-label={`${question.text} çıkar`}
+                                                onClick={() => removeSelectedQuestion(question.id)}
+                                            >
+                                                <Close fontSize="small" />
+                                            </IconButton>
+                                        </Tooltip>
+                                    </Box>
+                                ))}
+                            </Stack>
+                        </Paper>
+                    )}
+
                     <Autocomplete
                         multiple
                         filterOptions={(x) => x}
@@ -452,16 +732,16 @@ function SurveysPage() {
                         renderInput={(params) => (
                             <TextField
                                 {...params}
-                                label="Atanacak Kullanıcılar (email ile ara)"
+                                label="Atanacak Kullanıcılar (e-posta ile ara)"
                                 margin="normal"
-                                helperText="Kullanıcının email adresinden en az 3 karakter yazarak arayın."
+                                helperText="Kullanıcının e-posta adresinden en az 3 karakter yazarak arayın."
                             />
                         )}
                     />
                 </DialogContent>
                 <DialogActions sx={{ flexDirection: 'column', alignItems: 'stretch', px: 3, pb: 2 }}>
                     {error && (
-                        <Alert severity="error" sx={{ mb: 1 }}>
+                        <Alert severity="error" sx={{ mb: 1.5 }}>
                             {error}
                         </Alert>
                     )}

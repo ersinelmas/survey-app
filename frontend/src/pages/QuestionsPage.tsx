@@ -1,14 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import {
-    Box, Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-    Paper, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, TextField,
-    Typography, MenuItem, TablePagination, Chip, useMediaQuery, useTheme,
+    Alert, alpha, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+    Divider, IconButton, InputAdornment, Link, MenuItem, Paper, Stack, Table, TableBody,
+    TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Tooltip,
+    Typography, useMediaQuery, useTheme,
 } from '@mui/material';
-import { Add, Edit, Delete, ContentCopy, Public, PublicOff } from '@mui/icons-material';
+import {
+    Add, CheckBoxOutlined, Clear, ContentCopy, Delete, Edit, HelpOutlineOutlined,
+    Notes, Public, PublicOff, RadioButtonChecked, Search,
+} from '@mui/icons-material';
 import Layout from '../components/Layout';
+import PageHeader from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import ResponsiveListCard from '../components/ResponsiveListCard';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { CardGridSkeleton, TableSkeleton } from '../components/LoadingSkeletons';
 import {
     getQuestionsPaged, createQuestion, updateQuestion, deleteQuestion, duplicateQuestion, setQuestionIsDefault,
 } from '../api/questionApi';
@@ -19,18 +26,34 @@ import { useCrudPage } from '../hooks/useCrudPage';
 import { useAuth } from '../context/useAuth';
 import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
-const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
-    SingleChoice: 'Tekli Seçim',
-    MultipleChoice: 'Çoktan Seçmeli',
-    FreeText: 'Serbest Metin',
+const QUESTION_TYPE_META: Record<QuestionType, { label: string; hint: string; icon: ReactNode }> = {
+    SingleChoice: {
+        label: 'Tekli Seçim',
+        hint: 'Katılımcı yalnızca bir şık seçer',
+        icon: <RadioButtonChecked fontSize="small" />,
+    },
+    MultipleChoice: {
+        label: 'Çoktan Seçmeli',
+        hint: 'Katılımcı birden fazla şık seçebilir',
+        icon: <CheckBoxOutlined fontSize="small" />,
+    },
+    FreeText: {
+        label: 'Serbest Metin',
+        hint: 'Katılımcı açık uçlu yanıt yazar',
+        icon: <Notes fontSize="small" />,
+    },
 };
 
+type TypeFilter = 'all' | QuestionType;
+
 function QuestionsPage() {
+    useDocumentTitle('Sorular');
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const { isAdmin } = useAuth();
-    const { showError } = useSnackbar();
+    const { showError, showSuccess } = useSnackbar();
     const {
         items: questions, loading, page, setPage, pageSize, setPageSize, totalCount,
         dialogOpen, setDialogOpen, editingId, setEditingId,
@@ -40,20 +63,42 @@ function QuestionsPage() {
         fetchPage: getQuestionsPaged,
         remove: deleteQuestion,
         deleteConfirmMessage: 'Bu soruyu silmek istediğinize emin misiniz?',
+        deleteSuccessMessage: 'Soru silindi.',
     });
+
     const [templates, setTemplates] = useState<AnswerTemplate[]>([]);
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+
     const [text, setText] = useState('');
     const [type, setType] = useState<QuestionType>('SingleChoice');
     const [answerTemplateId, setAnswerTemplateId] = useState('');
     const requiresTemplate = type === 'SingleChoice' || type === 'MultipleChoice';
     const canModify = (question: Question) => question.isMine || (isAdmin && question.isDefault);
 
+    const selectedTemplate = useMemo(
+        () => templates.find((t) => t.id === answerTemplateId) ?? null,
+        [templates, answerTemplateId]
+    );
+
+    const filteredQuestions = useMemo(() => {
+        const q = searchQuery.trim().toLocaleLowerCase('tr');
+        return questions.filter((question) => {
+            if (typeFilter !== 'all' && question.type !== typeFilter) return false;
+            if (!q) return true;
+            const matchesText = question.text.toLocaleLowerCase('tr').includes(q);
+            const matchesTemplate = (question.answerTemplateName ?? '').toLocaleLowerCase('tr').includes(q);
+            return matchesText || matchesTemplate;
+        });
+    }, [questions, searchQuery, typeFilter]);
+
     const handleDuplicate = async (id: string) => {
         if (busyId) return;
         setBusyId(id);
         try {
             await duplicateQuestion(id);
+            showSuccess('Soru hesabınıza kopyalandı.');
             await reload();
         } catch (err) {
             showError(extractErrorMessage(err));
@@ -67,6 +112,7 @@ function QuestionsPage() {
         setBusyId(id);
         try {
             await setQuestionIsDefault(id, isDefault);
+            showSuccess(isDefault ? 'Soru varsayılan olarak işaretlendi.' : 'Soru varsayılanlıktan çıkarıldı.');
             await reload();
         } catch (err) {
             showError(extractErrorMessage(err));
@@ -113,140 +159,271 @@ function QuestionsPage() {
             return;
         }
         const request = { text, type, answerTemplateId: requiresTemplate ? answerTemplateId : null };
-        runSave(async () => {
-            if (editingId) {
-                await updateQuestion(editingId, request);
-            } else {
-                await createQuestion(request);
-            }
-        });
+        runSave(
+            async () => {
+                if (editingId) {
+                    await updateQuestion(editingId, request);
+                } else {
+                    await createQuestion(request);
+                }
+            },
+            editingId ? 'Soru güncellendi.' : 'Soru oluşturuldu.'
+        );
+    };
+
+    const renderTypeChip = (questionType: QuestionType) => {
+        const meta = QUESTION_TYPE_META[questionType];
+        return (
+            <Chip
+                icon={meta.icon as React.ReactElement}
+                label={meta.label}
+                size="small"
+                variant="outlined"
+            />
+        );
     };
 
     const renderActions = (question: Question) => (
         <>
             {isAdmin && (question.isMine || question.isDefault) && (
-                <IconButton
-                    onClick={() => handleSetIsDefault(question.id, !question.isDefault)}
-                    disabled={busyId === question.id}
-                    aria-label={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
-                    title={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
-                >
-                    {question.isDefault ? <PublicOff fontSize="small" /> : <Public fontSize="small" />}
-                </IconButton>
+                <Tooltip title={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}>
+                    <span>
+                        <IconButton
+                            size="small"
+                            onClick={() => handleSetIsDefault(question.id, !question.isDefault)}
+                            disabled={busyId === question.id}
+                            aria-label={question.isDefault ? 'Varsayılanlıktan çıkar' : 'Varsayılan yap'}
+                        >
+                            {question.isDefault ? <PublicOff fontSize="small" /> : <Public fontSize="small" />}
+                        </IconButton>
+                    </span>
+                </Tooltip>
             )}
             {canModify(question) ? (
                 <>
-                    <IconButton aria-label="Soruyu düzenle" onClick={() => openEditDialog(question)}>
-                        <Edit fontSize="small" />
-                    </IconButton>
-                    <IconButton aria-label="Soruyu sil" onClick={() => requestDelete(question.id)}>
-                        <Delete fontSize="small" />
-                    </IconButton>
+                    <Tooltip title="Düzenle">
+                        <IconButton size="small" aria-label="Soruyu düzenle" onClick={() => openEditDialog(question)}>
+                            <Edit fontSize="small" />
+                        </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Sil">
+                        <IconButton
+                            size="small"
+                            aria-label="Soruyu sil"
+                            onClick={() => requestDelete(question.id)}
+                            sx={{ '&:hover': { color: 'error.main' } }}
+                        >
+                            <Delete fontSize="small" />
+                        </IconButton>
+                    </Tooltip>
                 </>
             ) : (
-                <IconButton
-                    aria-label="Soruyu kendime kopyala"
-                    onClick={() => handleDuplicate(question.id)}
-                    disabled={busyId === question.id}
-                    title="Kendime kopyala"
-                >
-                    <ContentCopy fontSize="small" />
-                </IconButton>
+                <Tooltip title="Kendime kopyala">
+                    <span>
+                        <IconButton
+                            size="small"
+                            aria-label="Soruyu kendime kopyala"
+                            onClick={() => handleDuplicate(question.id)}
+                            disabled={busyId === question.id}
+                        >
+                            <ContentCopy fontSize="small" />
+                        </IconButton>
+                    </span>
+                </Tooltip>
             )}
         </>
     );
 
+    const hasActiveFilter = searchQuery.trim().length > 0 || typeFilter !== 'all';
+
     return (
         <Layout>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1, mb: 2 }}>
-                <Typography variant="h5" component="h1">Sorular</Typography>
-                <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
-                    Yeni Soru
-                </Button>
-            </Box>
+            <PageHeader
+                title="Sorular"
+                subtitle="Anketlerinize ekleyeceğiniz soruları ve cevap tiplerini yönetin."
+                badge={!loading && totalCount > 0 ? <Chip label={`${totalCount} soru`} size="small" /> : undefined}
+                action={
+                    <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
+                        Yeni Soru
+                    </Button>
+                }
+            />
+
+            {!loading && totalCount > 0 && (
+                <Box
+                    sx={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 1.5,
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        mb: 2,
+                    }}
+                >
+                    <TextField
+                        size="small"
+                        placeholder="Soru veya şablon ara..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        sx={{ minWidth: { xs: '100%', sm: 260 } }}
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <Search fontSize="small" color="action" />
+                                    </InputAdornment>
+                                ),
+                                endAdornment: searchQuery ? (
+                                    <InputAdornment position="end">
+                                        <IconButton
+                                            size="small"
+                                            aria-label="Aramayı temizle"
+                                            onClick={() => setSearchQuery('')}
+                                        >
+                                            <Clear fontSize="small" />
+                                        </IconButton>
+                                    </InputAdornment>
+                                ) : undefined,
+                            },
+                        }}
+                    />
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        {(
+                            [
+                                { value: 'all', label: 'Tümü' },
+                                { value: 'SingleChoice', label: 'Tekli Seçim' },
+                                { value: 'MultipleChoice', label: 'Çoktan Seçmeli' },
+                                { value: 'FreeText', label: 'Serbest Metin' },
+                            ] as { value: TypeFilter; label: string }[]
+                        ).map((filter) => (
+                            <Chip
+                                key={filter.value}
+                                label={filter.label}
+                                size="small"
+                                clickable
+                                color={typeFilter === filter.value ? 'secondary' : 'default'}
+                                variant={typeFilter === filter.value ? 'filled' : 'outlined'}
+                                onClick={() => setTypeFilter(filter.value)}
+                            />
+                        ))}
+                    </Stack>
+                </Box>
+            )}
 
             {loading ? (
-                <Typography color="text.secondary">Yükleniyor...</Typography>
+                isMobile ? <CardGridSkeleton count={3} /> : <TableSkeleton rows={5} columns={4} />
             ) : totalCount === 0 ? (
-                <EmptyState message="Henüz bir soru oluşturulmamış." />
+                <EmptyState
+                    icon={<HelpOutlineOutlined />}
+                    title="Henüz bir soru oluşturulmamış"
+                    description="Anketlerinizde kullanmak üzere ilk sorunuzu ekleyin."
+                    actionLabel="İlk Soruyu Oluştur"
+                    onAction={openCreateDialog}
+                />
+            ) : filteredQuestions.length === 0 && hasActiveFilter ? (
+                <EmptyState
+                    icon={<Search />}
+                    title="Eşleşen soru bulunamadı"
+                    description="Bu sayfadaki kayıtlarda arama veya tip filtrenize uyan soru yok."
+                    actionLabel="Filtreyi Temizle"
+                    onAction={() => {
+                        setSearchQuery('');
+                        setTypeFilter('all');
+                    }}
+                />
             ) : (
                 <>
                     {isMobile ? (
                         <Box>
-                            {questions.map((question) => (
+                            {filteredQuestions.map((question) => (
                                 <ResponsiveListCard
                                     key={question.id}
-                                    title={
-                                        <>
-                                            {question.text}
-                                            {question.isDefault && (
-                                                <Chip label="Varsayılan" size="small" sx={{ ml: 1 }} />
-                                            )}
-                                        </>
+                                    title={question.text}
+                                    badge={
+                                        question.isDefault ? (
+                                            <Chip label="Varsayılan" size="small" color="secondary" variant="outlined" />
+                                        ) : undefined
                                     }
                                     fields={[
-                                        { label: 'TİP', value: QUESTION_TYPE_LABELS[question.type] },
+                                        { label: 'TİP', value: renderTypeChip(question.type) },
                                         { label: 'CEVAP ŞABLONU', value: question.answerTemplateName ?? '—' },
                                     ]}
                                     actions={renderActions(question)}
                                 />
                             ))}
+                            <Paper sx={{ mt: 1.5 }}>
+                                <TablePagination
+                                    component="div"
+                                    count={totalCount}
+                                    page={page - 1}
+                                    onPageChange={(_, newPage) => setPage(newPage + 1)}
+                                    rowsPerPage={pageSize}
+                                    onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
+                                    rowsPerPageOptions={[10, 20, 50]}
+                                    labelRowsPerPage="Sayfa başına"
+                                    labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+                                    sx={{ '& .MuiTablePagination-toolbar': { flexWrap: 'wrap', justifyContent: 'flex-end' } }}
+                                />
+                            </Paper>
                         </Box>
                     ) : (
-                        <TableContainer component={Paper}>
-                            <Table sx={{ minWidth: 480 }}>
-                                <TableHead>
-                                    <TableRow>
-                                        <TableCell>SORU METNİ</TableCell>
-                                        <TableCell>TİP</TableCell>
-                                        <TableCell>CEVAP ŞABLONU</TableCell>
-                                        <TableCell align="right">İŞLEMLER</TableCell>
-                                    </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                    {questions.map((question) => (
-                                        <TableRow key={question.id}>
-                                            <TableCell>
-                                                {question.text}
-                                                {question.isDefault && (
-                                                    <Chip label="Varsayılan" size="small" sx={{ ml: 1 }} />
-                                                )}
-                                            </TableCell>
-                                            <TableCell>{QUESTION_TYPE_LABELS[question.type]}</TableCell>
-                                            <TableCell>{question.answerTemplateName ?? '—'}</TableCell>
-                                            <TableCell align="right">{renderActions(question)}</TableCell>
+                        <Paper sx={{ overflow: 'hidden' }}>
+                            <TableContainer>
+                                <Table sx={{ minWidth: 520 }}>
+                                    <TableHead>
+                                        <TableRow>
+                                            <TableCell>Soru Metni</TableCell>
+                                            <TableCell>Tip</TableCell>
+                                            <TableCell>Cevap Şablonu</TableCell>
+                                            <TableCell align="right">İşlemler</TableCell>
                                         </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </TableContainer>
+                                    </TableHead>
+                                    <TableBody>
+                                        {filteredQuestions.map((question) => (
+                                            <TableRow key={question.id}>
+                                                <TableCell sx={{ fontWeight: 500 }}>
+                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                                        <span>{question.text}</span>
+                                                        {question.isDefault && (
+                                                            <Chip label="Varsayılan" size="small" color="secondary" variant="outlined" />
+                                                        )}
+                                                    </Box>
+                                                </TableCell>
+                                                <TableCell>{renderTypeChip(question.type)}</TableCell>
+                                                <TableCell color="text.secondary">{question.answerTemplateName ?? '—'}</TableCell>
+                                                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                                    {renderActions(question)}
+                                                </TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </TableContainer>
+                            <Divider />
+                            <TablePagination
+                                component="div"
+                                count={totalCount}
+                                page={page - 1}
+                                onPageChange={(_, newPage) => setPage(newPage + 1)}
+                                rowsPerPage={pageSize}
+                                onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
+                                rowsPerPageOptions={[10, 20, 50]}
+                                labelRowsPerPage="Sayfa başına"
+                                labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+                            />
+                        </Paper>
                     )}
-                    <Paper sx={{ mt: { xs: 1.5, sm: 0 } }}>
-                        <TablePagination
-                            component="div"
-                            count={totalCount}
-                            page={page - 1}
-                            onPageChange={(_, newPage) => setPage(newPage + 1)}
-                            rowsPerPage={pageSize}
-                            onRowsPerPageChange={(e) => setPageSize(parseInt(e.target.value, 10))}
-                            rowsPerPageOptions={[10, 20, 50]}
-                            labelRowsPerPage="Sayfa başına"
-                            labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
-                            sx={{
-                                '& .MuiTablePagination-toolbar': {
-                                    flexWrap: 'wrap',
-                                    justifyContent: 'flex-end',
-                                },
-                            }}
-                        />
-                    </Paper>
                 </>
             )}
 
             <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
                 <DialogTitle>{editingId ? 'Soruyu Düzenle' : 'Yeni Soru'}</DialogTitle>
                 <DialogContent>
-                    {error && <Typography color="error" sx={{ mb: 1 }}>{error}</Typography>}
+                    {error && (
+                        <Alert severity="error" sx={{ mb: 2 }}>
+                            {error}
+                        </Alert>
+                    )}
                     <TextField
                         label="Soru Metni"
                         fullWidth
@@ -254,35 +431,110 @@ function QuestionsPage() {
                         value={text}
                         onChange={(e) => setText(e.target.value)}
                     />
-                    <TextField
-                        select
-                        label="Soru Tipi"
-                        fullWidth
-                        margin="normal"
-                        value={type}
-                        onChange={(e) => setType(e.target.value as QuestionType)}
+
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, mb: 1, fontWeight: 600 }}>
+                        Soru Tipi
+                    </Typography>
+                    <Box
+                        sx={{
+                            display: 'grid',
+                            gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
+                            gap: 1,
+                            mb: 1.5,
+                        }}
                     >
-                        {Object.entries(QUESTION_TYPE_LABELS).map(([value, label]) => (
-                            <MenuItem key={value} value={value}>
-                                {label}
-                            </MenuItem>
-                        ))}
-                    </TextField>
+                        {(Object.entries(QUESTION_TYPE_META) as [QuestionType, (typeof QUESTION_TYPE_META)[QuestionType]][]).map(
+                            ([value, meta]) => {
+                                const selected = type === value;
+                                return (
+                                    <Button
+                                        key={value}
+                                        type="button"
+                                        variant="outlined"
+                                        onClick={() => setType(value)}
+                                        aria-pressed={selected}
+                                        sx={{
+                                            p: 1.25,
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            alignItems: 'flex-start',
+                                            textAlign: 'left',
+                                            borderColor: selected ? 'secondary.main' : 'divider',
+                                            color: selected ? 'secondary.main' : 'text.primary',
+                                            bgcolor: selected ? alpha(theme.palette.secondary.main, 0.08) : 'transparent',
+                                        }}
+                                    >
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.25 }}>
+                                            {meta.icon}
+                                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                                {meta.label}
+                                            </Typography>
+                                        </Box>
+                                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 400, lineHeight: 1.3 }}>
+                                            {meta.hint}
+                                        </Typography>
+                                    </Button>
+                                );
+                            }
+                        )}
+                    </Box>
+                    {editingId && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                            Not: Daha önce yanıtlanmış bir sorunun tipi değiştirilemez.
+                        </Typography>
+                    )}
+
                     {requiresTemplate && (
-                        <TextField
-                            select
-                            label="Cevap Şablonu"
-                            fullWidth
-                            margin="normal"
-                            value={answerTemplateId}
-                            onChange={(e) => setAnswerTemplateId(e.target.value)}
-                        >
-                            {templates.map((template) => (
-                                <MenuItem key={template.id} value={template.id}>
-                                    {template.name}
-                                </MenuItem>
-                            ))}
-                        </TextField>
+                        <>
+                            {templates.length === 0 ? (
+                                <Alert severity="info" sx={{ mt: 1.5 }}>
+                                    Henüz cevap şablonu yok.{' '}
+                                    <Link component={RouterLink} to="/answer-templates" sx={{ fontWeight: 600 }}>
+                                        Cevap Şablonları
+                                    </Link>{' '}
+                                    sayfasından ekleyebilirsiniz.
+                                </Alert>
+                            ) : (
+                                <TextField
+                                    select
+                                    label="Cevap Şablonu"
+                                    fullWidth
+                                    margin="normal"
+                                    value={answerTemplateId}
+                                    onChange={(e) => setAnswerTemplateId(e.target.value)}
+                                >
+                                    {templates.map((template) => (
+                                        <MenuItem key={template.id} value={template.id}>
+                                            {template.name}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            )}
+
+                            {selectedTemplate && (
+                                <Box
+                                    sx={{
+                                        mt: 1,
+                                        p: 1.5,
+                                        borderRadius: 2,
+                                        border: '1px solid',
+                                        borderColor: 'divider',
+                                        bgcolor: alpha(theme.palette.primary.main, 0.03),
+                                    }}
+                                >
+                                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75, fontWeight: 600 }}>
+                                        Şık Önizlemesi
+                                    </Typography>
+                                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                                        {[...selectedTemplate.options]
+                                            .sort((a, b) => a.order - b.order)
+                                            .map((opt) => (
+                                                <Chip key={opt.id} label={opt.text} size="small" variant="outlined" />
+                                            ))}
+                                    </Box>
+                                </Box>
+                            )}
+                        </>
                     )}
                 </DialogContent>
                 <DialogActions>

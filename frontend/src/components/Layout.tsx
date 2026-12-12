@@ -1,22 +1,30 @@
-import {
-    AppBar, Toolbar, Typography, Box, Avatar, Tabs, Tab, IconButton, Menu, MenuItem, ListItemIcon, Divider,
-    Drawer, List, ListItemButton, ListItemText, Button,
-} from '@mui/material';
-import { KeyboardArrowDown, Person, Logout, Menu as MenuIcon } from '@mui/icons-material';
-import { useNavigate, useLocation } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+    alpha, AppBar, Avatar, Box, Button, Chip, Container, Divider, Drawer, IconButton, Link, List,
+    ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography, useTheme,
+} from '@mui/material';
+import {
+    AssignmentOutlined, Close, DarkModeOutlined, DashboardOutlined, EventAvailableOutlined,
+    HelpOutlineOutlined, KeyboardArrowDown, LightModeOutlined, ListAltOutlined, Logout,
+    Menu as MenuIcon, PersonOutlined, PolicyOutlined,
+} from '@mui/icons-material';
 import { useAuth } from '../context/useAuth';
+import { useThemeMode } from '../context/useThemeMode';
+import BrandLogo from './BrandLogo';
 
-const tabs = [
-    { label: 'Panel', path: '/dashboard' },
-    { label: 'Cevap Şablonları', path: '/answer-templates' },
-    { label: 'Sorular', path: '/questions' },
-    { label: 'Anketler', path: '/surveys' },
-    { label: 'Doldurmam Gerekenler', path: '/my-surveys' },
+const navItems = [
+    { label: 'Panel', path: '/dashboard', icon: <DashboardOutlined fontSize="small" /> },
+    { label: 'Şablonlar', path: '/answer-templates', icon: <ListAltOutlined fontSize="small" /> },
+    { label: 'Sorular', path: '/questions', icon: <HelpOutlineOutlined fontSize="small" /> },
+    { label: 'Anketler', path: '/surveys', icon: <AssignmentOutlined fontSize="small" /> },
+    { label: 'Doldurulacaklar', path: '/my-surveys', icon: <EventAvailableOutlined fontSize="small" /> },
 ];
 
 function Layout({ children }: { children: ReactNode }) {
-    const { email, logout } = useAuth();
+    const theme = useTheme();
+    const { email, isAdmin, logout } = useAuth();
+    const { mode, toggleMode } = useThemeMode();
     const navigate = useNavigate();
     const location = useLocation();
     const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
@@ -24,144 +32,329 @@ function Layout({ children }: { children: ReactNode }) {
 
     const handleLogout = () => {
         setMenuAnchor(null);
+        setDrawerOpen(false);
         logout();
         navigate('/login');
     };
 
     const handleProfile = () => {
         setMenuAnchor(null);
+        setDrawerOpen(false);
         navigate('/profile');
     };
 
     const avatarLetter = email ? email.charAt(0).toUpperCase() : '?';
-    const activeTab = [...tabs].reverse().find((t) => location.pathname.startsWith(t.path))?.path ?? false;
+    const activePath = [...navItems].reverse().find((t) => location.pathname.startsWith(t.path))?.path ?? '';
+    const themeLabel = mode === 'dark' ? 'Aydınlık moda geç' : 'Karanlık moda geç';
 
     return (
-        <Box>
-            <AppBar position="static">
-                <Toolbar sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, px: { xs: 1.5, sm: 2 } }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
-                        <IconButton
-                            color="inherit"
-                            aria-label="Navigasyon menüsünü aç"
-                            onClick={() => setDrawerOpen(true)}
-                            sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
-                        >
-                            <MenuIcon />
-                        </IconButton>
-                        <Button
-                            color="inherit"
-                            onClick={() => navigate('/dashboard')}
+        <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
+            <Box
+                component="a"
+                href="#main-content"
+                sx={{
+                    position: 'absolute',
+                    left: -9999,
+                    top: 'auto',
+                    width: 1,
+                    height: 1,
+                    overflow: 'hidden',
+                    '&:focus': {
+                        position: 'fixed',
+                        left: 16,
+                        top: 12,
+                        width: 'auto',
+                        height: 'auto',
+                        px: 2,
+                        py: 1,
+                        borderRadius: 1,
+                        bgcolor: 'primary.main',
+                        color: 'primary.contrastText',
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                        zIndex: theme.zIndex.modal + 1,
+                    },
+                }}
+            >
+                İçeriğe atla
+            </Box>
+
+            <AppBar position="sticky">
+                <Container maxWidth="lg">
+                    <Toolbar disableGutters sx={{ minHeight: 64, justifyContent: 'space-between', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+                            <IconButton
+                                color="inherit"
+                                aria-label="Navigasyon menüsünü aç"
+                                onClick={() => setDrawerOpen(true)}
+                                sx={{ display: { xs: 'inline-flex', md: 'none' }, mr: 0.5 }}
+                            >
+                                <MenuIcon />
+                            </IconButton>
+                            <Button
+                                component={RouterLink}
+                                to="/dashboard"
+                                color="inherit"
+                                sx={{ px: 1, minWidth: 0, borderRadius: 2 }}
+                            >
+                                <BrandLogo size="sm" />
+                            </Button>
+                        </Box>
+
+                        <Box
+                            component="nav"
+                            aria-label="Ana menü"
                             sx={{
-                                display: 'flex',
+                                display: { xs: 'none', md: 'flex' },
                                 alignItems: 'center',
-                                gap: 1,
-                                minWidth: 0,
-                                textTransform: 'none',
-                                px: 1,
+                                gap: 0.5,
                             }}
                         >
-                            <Box
-                                component="img"
-                                src="/favicon.svg"
-                                alt=""
-                                sx={{ width: 28, height: 28, filter: 'brightness(0) invert(1)', flexShrink: 0 }}
-                            />
-                            <Typography variant="h6" noWrap sx={{ fontSize: { xs: '1.05rem', sm: '1.25rem' } }}>
-                                Survey App
-                            </Typography>
-                        </Button>
-                    </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                        <IconButton
-                            color="inherit"
-                            aria-label="Kullanıcı menüsü"
-                            aria-haspopup="menu"
-                            aria-expanded={!!menuAnchor}
-                            onClick={(e) => setMenuAnchor(e.currentTarget)}
-                            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0, borderRadius: 2, px: 1 }}
-                        >
-                            <Avatar
+                            {navItems.map((item) => {
+                                const isActive = activePath === item.path;
+                                return (
+                                    <Button
+                                        key={item.path}
+                                        component={RouterLink}
+                                        to={item.path}
+                                        startIcon={item.icon}
+                                        aria-current={isActive ? 'page' : undefined}
+                                        sx={{
+                                            px: 1.5,
+                                            py: 0.85,
+                                            fontSize: '0.875rem',
+                                            fontWeight: isActive ? 600 : 500,
+                                            color: isActive ? 'secondary.main' : 'text.secondary',
+                                            bgcolor: isActive ? alpha(theme.palette.secondary.main, 0.1) : 'transparent',
+                                            '&:hover': {
+                                                bgcolor: isActive
+                                                    ? alpha(theme.palette.secondary.main, 0.14)
+                                                    : alpha(theme.palette.text.primary, 0.05),
+                                                color: isActive ? 'secondary.main' : 'text.primary',
+                                            },
+                                        }}
+                                    >
+                                        {item.label}
+                                    </Button>
+                                );
+                            })}
+                        </Box>
+
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                            <Tooltip title={themeLabel}>
+                                <IconButton
+                                    onClick={toggleMode}
+                                    aria-label={themeLabel}
+                                    size="small"
+                                    sx={{
+                                        border: '1px solid',
+                                        borderColor: 'divider',
+                                        borderRadius: 2,
+                                        p: 0.9,
+                                        color: 'text.secondary',
+                                        '&:hover': { color: 'text.primary' },
+                                    }}
+                                >
+                                    {mode === 'dark' ? <LightModeOutlined fontSize="small" /> : <DarkModeOutlined fontSize="small" />}
+                                </IconButton>
+                            </Tooltip>
+
+                            <Button
+                                color="inherit"
+                                aria-label="Kullanıcı menüsü"
+                                aria-haspopup="menu"
+                                aria-expanded={!!menuAnchor}
+                                onClick={(e) => setMenuAnchor(e.currentTarget)}
                                 sx={{
-                                    width: 32,
-                                    height: 32,
-                                    bgcolor: '#0F7A6C',
-                                    fontSize: 14,
-                                    border: '1px solid white',
-                                    flexShrink: 0,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 1,
+                                    minWidth: 0,
+                                    borderRadius: 2,
+                                    px: 1,
+                                    py: 0.6,
+                                    border: '1px solid',
+                                    borderColor: 'divider',
                                 }}
                             >
-                                {avatarLetter}
-                            </Avatar>
-                            <Typography
-                                variant="body2"
-                                noWrap
-                                sx={{ display: { xs: 'none', sm: 'block' }, maxWidth: 200, color: 'inherit', textTransform: 'none' }}
+                                <Avatar
+                                    sx={{
+                                        width: 28,
+                                        height: 28,
+                                        bgcolor: 'secondary.main',
+                                        color: 'secondary.contrastText',
+                                        fontSize: 13,
+                                        fontWeight: 700,
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    {avatarLetter}
+                                </Avatar>
+                                <Typography
+                                    variant="body2"
+                                    noWrap
+                                    sx={{
+                                        display: { xs: 'none', sm: 'block' },
+                                        maxWidth: 160,
+                                        fontWeight: 500,
+                                    }}
+                                >
+                                    {email}
+                                </Typography>
+                                <KeyboardArrowDown sx={{ fontSize: 18, color: 'text.secondary' }} />
+                            </Button>
+
+                            <Menu
+                                anchorEl={menuAnchor}
+                                open={!!menuAnchor}
+                                onClose={() => setMenuAnchor(null)}
+                                slotProps={{ paper: { sx: { minWidth: 220, mt: 1 } } }}
                             >
-                                {email}
-                            </Typography>
-                            <KeyboardArrowDown sx={{ color: 'inherit', fontSize: 20 }} />
-                        </IconButton>
-                        <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
-                            <MenuItem onClick={handleProfile}>
-                                <ListItemIcon>
-                                    <Person fontSize="small" />
-                                </ListItemIcon>
-                                Profilim
-                            </MenuItem>
-                            <Divider />
-                            <MenuItem onClick={handleLogout}>
-                                <ListItemIcon>
-                                    <Logout fontSize="small" />
-                                </ListItemIcon>
-                                Çıkış Yap
-                            </MenuItem>
-                        </Menu>
-                    </Box>
-                </Toolbar>
-                <Tabs
-                    value={activeTab}
-                    textColor="inherit"
-                    indicatorColor="secondary"
-                    variant="scrollable"
-                    scrollButtons={false}
-                    sx={{
-                        display: { xs: 'none', sm: 'flex' },
-                        minHeight: 40,
-                        borderTop: '1px solid rgba(255,255,255,0.12)',
-                        '& .MuiTab-root': {
-                            minHeight: 40,
-                            textTransform: 'none',
-                            color: 'rgba(255,255,255,0.7)',
-                            '&.Mui-selected': { color: '#fff' },
-                        },
-                    }}
-                >
-                    {tabs.map((t) => (
-                        <Tab key={t.path} label={t.label} value={t.path} onClick={() => navigate(t.path)} />
-                    ))}
-                </Tabs>
+                                <Box sx={{ px: 2, py: 1.25 }}>
+                                    <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                                        {email}
+                                    </Typography>
+                                    {isAdmin && (
+                                        <Chip label="Yönetici" size="small" color="secondary" sx={{ mt: 0.75, height: 20, fontSize: '0.7rem' }} />
+                                    )}
+                                </Box>
+                                <Divider />
+                                <MenuItem onClick={handleProfile} sx={{ mt: 0.5 }}>
+                                    <ListItemIcon>
+                                        <PersonOutlined fontSize="small" />
+                                    </ListItemIcon>
+                                    Profilim
+                                </MenuItem>
+                                <MenuItem
+                                    onClick={() => {
+                                        setMenuAnchor(null);
+                                        navigate('/privacy');
+                                    }}
+                                >
+                                    <ListItemIcon>
+                                        <PolicyOutlined fontSize="small" />
+                                    </ListItemIcon>
+                                    Gizlilik Politikası
+                                </MenuItem>
+                                <Divider />
+                                <MenuItem onClick={handleLogout} sx={{ color: 'error.main' }}>
+                                    <ListItemIcon sx={{ color: 'error.main' }}>
+                                        <Logout fontSize="small" />
+                                    </ListItemIcon>
+                                    Çıkış Yap
+                                </MenuItem>
+                            </Menu>
+                        </Box>
+                    </Toolbar>
+                </Container>
             </AppBar>
+
             <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-                <Box sx={{ width: 260 }} role="presentation">
-                    <List>
-                        {tabs.map((t) => (
-                            <ListItemButton
-                                key={t.path}
-                                selected={activeTab === t.path}
-                                onClick={() => {
-                                    setDrawerOpen(false);
-                                    navigate(t.path);
-                                }}
-                            >
-                                <ListItemText primary={t.label} />
-                            </ListItemButton>
-                        ))}
+                <Box sx={{ width: 280, height: '100%', display: 'flex', flexDirection: 'column' }} role="presentation">
+                    <Box sx={{ px: 2, py: 1.75, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <BrandLogo size="sm" />
+                        <IconButton aria-label="Menüyü kapat" onClick={() => setDrawerOpen(false)} size="small">
+                            <Close fontSize="small" />
+                        </IconButton>
+                    </Box>
+                    <Divider />
+                    <Box sx={{ px: 2, py: 1.5, bgcolor: alpha(theme.palette.primary.main, 0.04) }}>
+                        <Typography variant="caption" color="text.secondary">
+                            Oturum
+                        </Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                            {email}
+                        </Typography>
+                    </Box>
+                    <Divider />
+                    <List sx={{ px: 1, py: 1.5, flexGrow: 1 }}>
+                        {navItems.map((item) => {
+                            const selected = activePath === item.path;
+                            return (
+                                <ListItemButton
+                                    key={item.path}
+                                    selected={selected}
+                                    onClick={() => {
+                                        setDrawerOpen(false);
+                                        navigate(item.path);
+                                    }}
+                                    sx={{
+                                        borderRadius: 2,
+                                        mb: 0.5,
+                                        color: selected ? 'secondary.main' : 'text.primary',
+                                        '&.Mui-selected': {
+                                            bgcolor: alpha(theme.palette.secondary.main, 0.12),
+                                            color: 'secondary.main',
+                                        },
+                                    }}
+                                >
+                                    <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{item.icon}</ListItemIcon>
+                                    <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: selected ? 600 : 500 } } }} />
+                                </ListItemButton>
+                            );
+                        })}
+                    </List>
+                    <Divider />
+                    <List sx={{ px: 1, py: 1 }}>
+                        <ListItemButton onClick={toggleMode} sx={{ borderRadius: 2 }}>
+                            <ListItemIcon sx={{ minWidth: 36 }}>
+                                {mode === 'dark' ? <LightModeOutlined fontSize="small" /> : <DarkModeOutlined fontSize="small" />}
+                            </ListItemIcon>
+                            <ListItemText primary={themeLabel} />
+                        </ListItemButton>
+                        <ListItemButton onClick={handleProfile} sx={{ borderRadius: 2 }}>
+                            <ListItemIcon sx={{ minWidth: 36 }}>
+                                <PersonOutlined fontSize="small" />
+                            </ListItemIcon>
+                            <ListItemText primary="Profilim" />
+                        </ListItemButton>
+                        <ListItemButton onClick={handleLogout} sx={{ borderRadius: 2, color: 'error.main' }}>
+                            <ListItemIcon sx={{ minWidth: 36, color: 'error.main' }}>
+                                <Logout fontSize="small" />
+                            </ListItemIcon>
+                            <ListItemText primary="Çıkış Yap" />
+                        </ListItemButton>
                     </List>
                 </Box>
             </Drawer>
-            <Box component="main" sx={{ padding: { xs: 2, sm: 3 } }}>
+
+            <Container
+                component="main"
+                id="main-content"
+                tabIndex={-1}
+                maxWidth="lg"
+                sx={{ py: { xs: 2.5, sm: 4 }, outline: 'none', flexGrow: 1 }}
+            >
                 {children}
+            </Container>
+
+            <Box
+                component="footer"
+                sx={{
+                    borderTop: '1px solid',
+                    borderColor: 'divider',
+                    py: 2,
+                    px: 2,
+                    mt: 4,
+                }}
+            >
+                <Container
+                    maxWidth="lg"
+                    sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 1,
+                    }}
+                >
+                    <Typography variant="caption" color="text.secondary">
+                        Survey App · Anket ve geri bildirim platformu
+                    </Typography>
+                    <Link component={RouterLink} to="/privacy" variant="caption" color="text.secondary" underline="hover">
+                        Gizlilik Politikası
+                    </Link>
+                </Container>
             </Box>
         </Box>
     );

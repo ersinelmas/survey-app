@@ -8,17 +8,29 @@ interface ResponsiveListCardField {
 
 interface ResponsiveListCardProps {
     title: ReactNode;
+    badge?: ReactNode;
     fields?: ResponsiveListCardField[];
     actions?: ReactNode;
 }
 
-function ResponsiveListCard({ title, fields, actions }: ResponsiveListCardProps) {
+function ResponsiveListCard({ title, badge, fields, actions }: ResponsiveListCardProps) {
     return (
-        <Card sx={{ mb: 1.5 }}>
+        <Card sx={{ mb: 1.5, '&:hover': { borderColor: 'primary.light' } }}>
             <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                <Typography variant="subtitle1" sx={{ mb: fields?.length ? 1 : 0 }}>
-                    {title}
-                </Typography>
+                <Box
+                    sx={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: 1,
+                        mb: fields?.length ? 1.25 : 0,
+                    }}
+                >
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                        {title}
+                    </Typography>
+                    {badge && <Box sx={{ flexShrink: 0 }}>{badge}</Box>}
+                </Box>
                 {fields?.map((field, index) => (
                     <Box
                         key={index}
@@ -32,7 +44,7 @@ function ResponsiveListCard({ title, fields, actions }: ResponsiveListCardProps)
                             borderColor: 'divider',
                         }}
                     >
-                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, pt: 0.25 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, pt: 0.25, fontWeight: 500 }}>
                             {field.label}
                         </Typography>
                         <Box sx={{ textAlign: 'right', minWidth: 0 }}>{field.value}</Box>

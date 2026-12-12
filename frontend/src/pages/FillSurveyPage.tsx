@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Box, Typography, Button, Alert } from '@mui/material';
+import { Alert, Box, Button, Chip } from '@mui/material';
+import { Send } from '@mui/icons-material';
 import Layout from '../components/Layout';
-import BackButton from '../components/BackButton';
+import PageHeader from '../components/PageHeader';
+import SurveyProgressBar from '../components/SurveyProgressBar';
 import SurveyQuestionInput from '../components/SurveyQuestionInput';
+import { SurveyFormSkeleton } from '../components/LoadingSkeletons';
 import { isQuestionAnswered, type QuestionAnswer } from '../utils/surveyFillingUtils';
 import { getSurveyToFill, submitSurvey } from '../api/surveyFillingApi';
 import type { SurveyFillDetail, SurveyFillQuestion, SubmitAnswer } from '../types/surveyFilling';
 import { extractErrorMessage } from '../api/errorHelper';
+import { useSnackbar } from '../context/useSnackbar';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 function toSubmitAnswer(questionId: string, question: SurveyFillQuestion, answer: QuestionAnswer): SubmitAnswer {
     if (question.type === 'FreeText') {
@@ -19,11 +24,15 @@ function toSubmitAnswer(questionId: string, question: SurveyFillQuestion, answer
 function FillSurveyPage() {
     const { surveyId } = useParams<{ surveyId: string }>();
     const navigate = useNavigate();
+    const { showSuccess } = useSnackbar();
     const [survey, setSurvey] = useState<SurveyFillDetail | null>(null);
     const [answers, setAnswers] = useState<Record<string, QuestionAnswer>>({});
     const [error, setError] = useState('');
+    const [attemptedSubmit, setAttemptedSubmit] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(true);
+
+    useDocumentTitle(survey?.title ?? 'Anket Doldur');
 
     useEffect(() => {
         if (!surveyId) return;
@@ -34,6 +43,7 @@ function FillSurveyPage() {
                 if (!active) return;
                 setSurvey(data);
                 setAnswers({});
+                setAttemptedSubmit(false);
                 setError('');
             })
             .catch((err) => {
@@ -66,12 +76,20 @@ function FillSurveyPage() {
         setAnswers((prev) => ({ ...prev, [questionId]: { optionIds: [], text } }));
     };
 
+    const answeredCount = survey
+        ? survey.questions.filter((q) => isQuestionAnswered(q, answers[q.questionId])).length
+        : 0;
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!survey || !surveyId || submitting) return;
 
-        if (!survey.questions.every((q) => isQuestionAnswered(q, answers[q.questionId]))) {
-            setError('Lütfen tüm soruları cevaplayın.');
+        const missingQuestions = survey.questions.filter((q) => !isQuestionAnswered(q, answers[q.questionId]));
+        if (missingQuestions.length > 0) {
+            setAttemptedSubmit(true);
+            setError(`Lütfen eksik ${missingQuestions.length} soruyu cevaplayın.`);
+            const firstMissingEl = document.getElementById(`question-card-${missingQuestions[0].questionId}`);
+            firstMissingEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
         }
 
@@ -84,6 +102,7 @@ function FillSurveyPage() {
                     return toSubmitAnswer(q.questionId, q, ans);
                 }),
             });
+            showSuccess('Anket yanıtınız kaydedildi.');
             navigate('/my-surveys');
         } catch (err) {
             setError(extractErrorMessage(err));
@@ -95,8 +114,7 @@ function FillSurveyPage() {
     if (loading) {
         return (
             <Layout>
-                <BackButton label="Anketlerime Dön" onClick={() => navigate('/my-surveys')} />
-                <Typography>Yükleniyor...</Typography>
+                <SurveyFormSkeleton />
             </Layout>
         );
     }
@@ -104,41 +122,51 @@ function FillSurveyPage() {
     if (!survey) {
         return (
             <Layout>
-                <BackButton label="Anketlerime Dön" onClick={() => navigate('/my-surveys')} />
-                <Alert severity="error">{error || 'Anket bulunamadı.'}</Alert>
+                <Box sx={{ maxWidth: 740, mx: 'auto' }}>
+                    <PageHeader title="Anket Bulunamadı" backLabel="Anketlerime Dön" onBack={() => navigate('/my-surveys')} />
+                    <Alert severity="error">{error || 'Anket bulunamadı.'}</Alert>
+                </Box>
             </Layout>
         );
     }
 
     return (
         <Layout>
-            <BackButton label="Anketlerime Dön" onClick={() => navigate('/my-surveys')} />
-            <Typography variant="h5" component="h1">{survey.title}</Typography>
-            <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-                {survey.description}
-            </Typography>
+            <Box sx={{ maxWidth: 740, mx: 'auto' }}>
+                <PageHeader
+                    title={survey.title}
+                    subtitle={survey.description}
+                    badge={<Chip label={`${survey.questions.length} soru`} size="small" />}
+                    backLabel="Anketlerime Dön"
+                    onBack={() => navigate('/my-surveys')}
+                />
 
-            {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+                <SurveyProgressBar answeredCount={answeredCount} totalCount={survey.questions.length} />
 
-            <form onSubmit={handleSubmit}>
-                {survey.questions.map((question, index) => (
-                    <SurveyQuestionInput
-                        key={question.questionId}
-                        question={question}
-                        index={index}
-                        answer={answers[question.questionId]}
-                        onSingleChoiceChange={handleSingleChoiceChange}
-                        onMultipleChoiceChange={handleMultipleChoiceChange}
-                        onTextChange={handleTextChange}
-                    />
-                ))}
+                {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
-                <Box sx={{ mt: 2 }}>
-                    <Button type="submit" variant="contained" disabled={submitting}>
-                        {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
-                    </Button>
-                </Box>
-            </form>
+                <form onSubmit={handleSubmit}>
+                    {survey.questions.map((question, index) => (
+                        <SurveyQuestionInput
+                            key={question.questionId}
+                            question={question}
+                            index={index}
+                            totalQuestions={survey.questions.length}
+                            missing={attemptedSubmit && !isQuestionAnswered(question, answers[question.questionId])}
+                            answer={answers[question.questionId]}
+                            onSingleChoiceChange={handleSingleChoiceChange}
+                            onMultipleChoiceChange={handleMultipleChoiceChange}
+                            onTextChange={handleTextChange}
+                        />
+                    ))}
+
+                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
+                        <Button type="submit" variant="contained" size="large" endIcon={<Send />} disabled={submitting}>
+                            {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
+                        </Button>
+                    </Box>
+                </form>
+            </Box>
         </Layout>
     );
 }

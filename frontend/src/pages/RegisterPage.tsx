@@ -1,11 +1,16 @@
 import { useState } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { Box, Button, TextField, Typography, Alert, Paper, Divider } from '@mui/material';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, Box, Button, LinearProgress, Link, TextField, Typography } from '@mui/material';
+import { CheckCircleOutlined, RadioButtonUnchecked } from '@mui/icons-material';
+import AuthShell from '../components/AuthShell';
+import PasswordField from '../components/PasswordField';
 import { useAuth } from '../context/useAuth';
 import { extractErrorMessage } from '../api/errorHelper';
 import { getSafeRedirectPath } from '../utils/redirect';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 function RegisterPage() {
+    useDocumentTitle('Kayıt Ol');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -16,6 +21,9 @@ function RegisterPage() {
 
     const redirectParam = searchParams.get('redirect');
     const loginUrl = redirectParam ? `/login?redirect=${encodeURIComponent(redirectParam)}` : '/login';
+
+    const hasMinLength = password.length >= 8;
+    const strengthPercent = Math.min(100, Math.round((password.length / 12) * 100));
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -33,64 +41,63 @@ function RegisterPage() {
     };
 
     return (
-        <Box
-            component="main"
-            sx={{
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                minHeight: '100vh',
-                px: 2,
-            }}
+        <AuthShell
+            title="Hesap Oluştur"
+            subtitle="Ücretsiz hesabınızla dakikalar içinde anket yayınlayın."
+            footer={
+                <Typography variant="body2" color="text.secondary">
+                    Zaten hesabınız var mı?{' '}
+                    <Link component={RouterLink} to={loginUrl} color="secondary" underline="hover" sx={{ fontWeight: 600 }}>
+                        Giriş Yap
+                    </Link>
+                </Typography>
+            }
         >
-            <Paper elevation={3} sx={{ padding: 4, width: '100%', maxWidth: 350 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, mb: 1 }}>
-                    <Box component="img" src="/favicon.svg" alt="Survey App logo" sx={{ width: 40, height: 40 }} />
-                    <Typography variant="h5" component="span" sx={{ fontWeight: 600, color: 'primary.main' }}>
-                        Survey App
+            {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+            <form onSubmit={handleSubmit}>
+                <TextField
+                    label="E-posta adresi"
+                    type="email"
+                    autoComplete="email"
+                    fullWidth
+                    margin="normal"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                />
+                <PasswordField
+                    label="Şifre"
+                    autoComplete="new-password"
+                    fullWidth
+                    margin="normal"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    slotProps={{ htmlInput: { minLength: 8, maxLength: 72 } }}
+                    required
+                />
+                {password.length > 0 ? (
+                    <Box sx={{ mt: 1 }}>
+                        <LinearProgress
+                            variant="determinate"
+                            value={strengthPercent}
+                            color={hasMinLength ? 'secondary' : 'warning'}
+                            sx={{ height: 4, borderRadius: 2, mb: 0.75 }}
+                        />
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: hasMinLength ? 'secondary.main' : 'text.secondary' }}>
+                            {hasMinLength ? <CheckCircleOutlined sx={{ fontSize: 15 }} /> : <RadioButtonUnchecked sx={{ fontSize: 15 }} />}
+                            <Typography variant="caption">En az 8 karakter ({password.length} / 72)</Typography>
+                        </Box>
+                    </Box>
+                ) : (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                        En az 8 karakter olmalıdır.
                     </Typography>
-                </Box>
-
-                <Divider sx={{ mb: 3 }} />
-                <Typography variant="h5" component="h1" sx={{ mb: 2, fontWeight: 500 }}>
-                    Kayıt Ol
-                </Typography>
-                {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-                <form onSubmit={handleSubmit}>
-                    <TextField
-                        label="Email"
-                        type="email"
-                        autoComplete="email"
-                        fullWidth
-                        margin="normal"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                    />
-                    <TextField
-                        label="Şifre"
-                        type="password"
-                        autoComplete="new-password"
-                        fullWidth
-                        margin="normal"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        helperText="En az 8 karakter olmalıdır."
-                        slotProps={{ htmlInput: { minLength: 8, maxLength: 72 } }}
-                        required
-                    />
-                    <Button type="submit" variant="contained" fullWidth disabled={submitting} sx={{ mt: 2 }}>
-                        {submitting ? 'Kayıt Yapılıyor...' : 'Kayıt Ol'}
-                    </Button>
-                </form>
-                <Typography variant="body2" sx={{ mt: 2, textAlign: 'center' }}>
-                    Zaten hesabınız var mı? <Link to={loginUrl}>Giriş Yap</Link>
-                </Typography>
-                <Typography variant="caption" sx={{ mt: 2, display: 'block', textAlign: 'center', color: 'text.secondary' }}>
-                    <Link to="/privacy">Gizlilik Politikası</Link>
-                </Typography>
-            </Paper>
-        </Box>
+                )}
+                <Button type="submit" variant="contained" size="large" fullWidth disabled={submitting} sx={{ mt: 2.5 }}>
+                    {submitting ? 'Kayıt Yapılıyor...' : 'Kayıt Ol'}
+                </Button>
+            </form>
+        </AuthShell>
     );
 }
 

@@ -1,12 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
-import { Box, Typography, Paper, Button, Alert, Container, Link } from '@mui/material';
+import {
+    alpha, Box, Button, Chip, Container, IconButton, Link, Paper, Tooltip, Typography, useTheme,
+} from '@mui/material';
+import {
+    CheckCircleOutlined, DarkModeOutlined, InfoOutlined, LightModeOutlined, LockOutlined, Send,
+} from '@mui/icons-material';
+import { Alert } from '@mui/material';
+import BrandLogo from '../components/BrandLogo';
+import SurveyProgressBar from '../components/SurveyProgressBar';
 import SurveyQuestionInput from '../components/SurveyQuestionInput';
+import { SurveyFormSkeleton } from '../components/LoadingSkeletons';
 import { isQuestionAnswered, type QuestionAnswer } from '../utils/surveyFillingUtils';
 import { getPublicSurvey, submitPublicSurvey } from '../api/surveyFillingApi';
 import type { PublicSurveyDetail, SurveyFillQuestion, SubmitAnswer } from '../types/surveyFilling';
 import { extractErrorMessage } from '../api/errorHelper';
 import { useAuth } from '../context/useAuth';
+import { useThemeMode } from '../context/useThemeMode';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 function toSubmitAnswer(questionId: string, question: SurveyFillQuestion, answer: QuestionAnswer): SubmitAnswer {
     if (question.type === 'FreeText') {
@@ -29,15 +40,20 @@ function getOrCreateRespondentToken(surveyId: string): string {
 }
 
 function PublicFillSurveyPage() {
+    const theme = useTheme();
+    const { mode, toggleMode } = useThemeMode();
     const { surveyId } = useParams<{ surveyId: string }>();
     const navigate = useNavigate();
     const { isAuthenticated } = useAuth();
     const [survey, setSurvey] = useState<PublicSurveyDetail | null>(null);
     const [answers, setAnswers] = useState<Record<string, QuestionAnswer>>({});
     const [error, setError] = useState('');
+    const [attemptedSubmit, setAttemptedSubmit] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState(false);
     const [loading, setLoading] = useState(true);
+
+    useDocumentTitle(survey?.title ?? 'Anket');
 
     useEffect(() => {
         if (!surveyId) return;
@@ -48,6 +64,7 @@ function PublicFillSurveyPage() {
                 if (!active) return;
                 setSurvey(data);
                 setAnswers({});
+                setAttemptedSubmit(false);
                 setSubmitted(false);
                 setError('');
             })
@@ -81,12 +98,20 @@ function PublicFillSurveyPage() {
         setAnswers((prev) => ({ ...prev, [questionId]: { optionIds: [], text } }));
     };
 
+    const answeredCount = survey
+        ? survey.questions.filter((q) => isQuestionAnswered(q, answers[q.questionId])).length
+        : 0;
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!survey || !surveyId || submitting) return;
 
-        if (!survey.questions.every((q) => isQuestionAnswered(q, answers[q.questionId]))) {
-            setError('Lütfen tüm soruları cevaplayın.');
+        const missingQuestions = survey.questions.filter((q) => !isQuestionAnswered(q, answers[q.questionId]));
+        if (missingQuestions.length > 0) {
+            setAttemptedSubmit(true);
+            setError(`Lütfen eksik ${missingQuestions.length} soruyu cevaplayın.`);
+            const firstMissingEl = document.getElementById(`question-card-${missingQuestions[0].questionId}`);
+            firstMissingEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
         }
 
@@ -108,96 +133,224 @@ function PublicFillSurveyPage() {
         }
     };
 
+    const themeLabel = mode === 'dark' ? 'Aydınlık moda geç' : 'Karanlık moda geç';
+
     return (
-        <Container component="main" maxWidth="sm" sx={{ py: { xs: 3, sm: 5 } }}>
-            {loading && <Typography>Yükleniyor...</Typography>}
+        <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
+            <Box
+                component="header"
+                sx={{
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: 'background.paper',
+                    py: 1.5,
+                }}
+            >
+                <Container
+                    maxWidth="md"
+                    sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}
+                >
+                    <Button
+                        component={RouterLink}
+                        to={isAuthenticated ? '/dashboard' : '/login'}
+                        color="inherit"
+                        sx={{ px: 0.5 }}
+                    >
+                        <BrandLogo size="sm" />
+                    </Button>
 
-            {!loading && !survey && (
-                <Alert severity="error">{error || 'Anket bulunamadı.'}</Alert>
-            )}
-
-            {!loading && survey && survey.requireLogin && !isAuthenticated && (
-                <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>{survey.title}</Typography>
-                    <Alert severity="info" sx={{ mb: 2 }}>
-                        Bu anketi yanıtlamak için giriş yapmanız gerekiyor.
-                    </Alert>
-                    <Box sx={{ display: 'flex', gap: 1 }}>
-                        <Button
-                            variant="contained"
-                            component={RouterLink}
-                            to={`/login?redirect=/public/surveys/${surveyId}`}
-                        >
-                            Giriş Yap
-                        </Button>
-                        <Button
-                            variant="outlined"
-                            component={RouterLink}
-                            to={`/register?redirect=/public/surveys/${surveyId}`}
-                        >
-                            Üye Ol
-                        </Button>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        {isAuthenticated && (
+                            <Button size="small" variant="outlined" onClick={() => navigate('/dashboard')}>
+                                Panel
+                            </Button>
+                        )}
+                        <Tooltip title={themeLabel}>
+                            <IconButton
+                                size="small"
+                                onClick={toggleMode}
+                                aria-label={themeLabel}
+                                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}
+                            >
+                                {mode === 'dark' ? <LightModeOutlined fontSize="small" /> : <DarkModeOutlined fontSize="small" />}
+                            </IconButton>
+                        </Tooltip>
                     </Box>
-                </Paper>
-            )}
+                </Container>
+            </Box>
 
-            {!loading && survey && (!survey.requireLogin || isAuthenticated) && survey.hasAlreadyResponded && !submitted && (
-                <Paper sx={{ p: 3, textAlign: 'center' }}>
-                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>{survey.title}</Typography>
-                    <Alert severity="info" sx={{ mb: 2, textAlign: 'left' }}>
-                        Bu anketi daha önce yanıtladınız.
-                    </Alert>
-                    {isAuthenticated && (
-                        <Button variant="outlined" onClick={() => navigate('/dashboard')}>
-                            Panele Dön
-                        </Button>
+            <Container component="main" maxWidth="md" sx={{ py: { xs: 3, sm: 5 }, flexGrow: 1 }}>
+                <Box sx={{ maxWidth: 740, mx: 'auto' }}>
+                    {loading && <SurveyFormSkeleton />}
+
+                    {!loading && !survey && (
+                        <Paper sx={{ p: 4, textAlign: 'center' }}>
+                            <Alert severity="error" sx={{ textAlign: 'left' }}>
+                                {error || 'Anket bulunamadı.'}
+                            </Alert>
+                        </Paper>
                     )}
-                </Paper>
-            )}
 
-            {!loading && survey && (!survey.requireLogin || isAuthenticated) && !survey.hasAlreadyResponded && !submitted && (
-                <>
-                    <Typography variant="h5" component="h1">{survey.title}</Typography>
-                    <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-                        {survey.description}
-                    </Typography>
+                    {!loading && survey && survey.requireLogin && !isAuthenticated && (
+                        <Paper sx={{ p: { xs: 3, sm: 4 }, textAlign: 'center' }}>
+                            <Box
+                                sx={{
+                                    width: 52,
+                                    height: 52,
+                                    borderRadius: '50%',
+                                    bgcolor: alpha(theme.palette.primary.main, 0.1),
+                                    color: 'primary.main',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    mb: 2,
+                                }}
+                            >
+                                <LockOutlined />
+                            </Box>
+                            <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
+                                {survey.title}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+                                Bu anketi yanıtlamak için hesabınıza giriş yapmanız veya üye olmanız gerekiyor.
+                            </Typography>
+                            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                                <Button
+                                    variant="contained"
+                                    component={RouterLink}
+                                    to={`/login?redirect=/public/surveys/${surveyId}`}
+                                >
+                                    Giriş Yap
+                                </Button>
+                                <Button
+                                    variant="outlined"
+                                    component={RouterLink}
+                                    to={`/register?redirect=/public/surveys/${surveyId}`}
+                                >
+                                    Üye Ol
+                                </Button>
+                            </Box>
+                        </Paper>
+                    )}
 
-                    {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+                    {!loading && survey && (!survey.requireLogin || isAuthenticated) && survey.hasAlreadyResponded && !submitted && (
+                        <Paper sx={{ p: { xs: 3, sm: 4 }, textAlign: 'center' }}>
+                            <Box
+                                sx={{
+                                    width: 52,
+                                    height: 52,
+                                    borderRadius: '50%',
+                                    bgcolor: alpha(theme.palette.info.main, 0.12),
+                                    color: 'info.main',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    mb: 2,
+                                }}
+                            >
+                                <InfoOutlined />
+                            </Box>
+                            <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
+                                {survey.title}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: isAuthenticated ? 3 : 0 }}>
+                                Bu anketi daha önce yanıtladınız. Katılımınız için teşekkür ederiz.
+                            </Typography>
+                            {isAuthenticated && (
+                                <Button variant="outlined" onClick={() => navigate('/dashboard')}>
+                                    Panele Dön
+                                </Button>
+                            )}
+                        </Paper>
+                    )}
 
-                    <form onSubmit={handleSubmit}>
-                        {survey.questions.map((question, index) => (
-                            <SurveyQuestionInput
-                                key={question.questionId}
-                                question={question}
-                                index={index}
-                                answer={answers[question.questionId]}
-                                onSingleChoiceChange={handleSingleChoiceChange}
-                                onMultipleChoiceChange={handleMultipleChoiceChange}
-                                onTextChange={handleTextChange}
+                    {!loading && survey && (!survey.requireLogin || isAuthenticated) && !survey.hasAlreadyResponded && !submitted && (
+                        <>
+                            <Box sx={{ mb: 3 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
+                                    <Typography variant="h5" component="h1">
+                                        {survey.title}
+                                    </Typography>
+                                    <Chip label={`${survey.questions.length} soru`} size="small" />
+                                </Box>
+                                {survey.description && (
+                                    <Typography variant="body1" color="text.secondary">
+                                        {survey.description}
+                                    </Typography>
+                                )}
+                            </Box>
+
+                            <SurveyProgressBar
+                                answeredCount={answeredCount}
+                                totalCount={survey.questions.length}
+                                stickyTop={16}
                             />
-                        ))}
 
-                        <Button type="submit" variant="contained" disabled={submitting}>
-                            {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
-                        </Button>
-                    </form>
-                </>
-            )}
+                            {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
-            {submitted && (
-                <Paper sx={{ p: 3, textAlign: 'center' }}>
-                    <Typography variant="h6" component="h1" sx={{ mb: 1 }}>Teşekkürler!</Typography>
-                    <Typography color="text.secondary" sx={{ mb: isAuthenticated ? 2 : 0 }}>
-                        Yanıtınız kaydedildi.
-                    </Typography>
-                    {isAuthenticated && (
-                        <Link component="button" onClick={() => navigate('/dashboard')}>
-                            Panele dön
-                        </Link>
+                            <form onSubmit={handleSubmit}>
+                                {survey.questions.map((question, index) => (
+                                    <SurveyQuestionInput
+                                        key={question.questionId}
+                                        question={question}
+                                        index={index}
+                                        totalQuestions={survey.questions.length}
+                                        missing={attemptedSubmit && !isQuestionAnswered(question, answers[question.questionId])}
+                                        answer={answers[question.questionId]}
+                                        onSingleChoiceChange={handleSingleChoiceChange}
+                                        onMultipleChoiceChange={handleMultipleChoiceChange}
+                                        onTextChange={handleTextChange}
+                                    />
+                                ))}
+
+                                <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
+                                    <Button type="submit" variant="contained" size="large" endIcon={<Send />} disabled={submitting}>
+                                        {submitting ? 'Gönderiliyor...' : 'Anketi Gönder'}
+                                    </Button>
+                                </Box>
+                            </form>
+                        </>
                     )}
-                </Paper>
-            )}
-        </Container>
+
+                    {submitted && (
+                        <Paper sx={{ p: { xs: 3, sm: 4 }, textAlign: 'center' }}>
+                            <Box
+                                sx={{
+                                    width: 56,
+                                    height: 56,
+                                    borderRadius: '50%',
+                                    bgcolor: alpha(theme.palette.secondary.main, 0.14),
+                                    color: 'secondary.main',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    mb: 2,
+                                }}
+                            >
+                                <CheckCircleOutlined sx={{ fontSize: 30 }} />
+                            </Box>
+                            <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
+                                Teşekkürler!
+                            </Typography>
+                            <Typography color="text.secondary" sx={{ mb: isAuthenticated ? 3 : 0 }}>
+                                Yanıtınız başarıyla kaydedildi.
+                            </Typography>
+                            {isAuthenticated && (
+                                <Button variant="contained" onClick={() => navigate('/dashboard')}>
+                                    Panele Dön
+                                </Button>
+                            )}
+                        </Paper>
+                    )}
+                </Box>
+            </Container>
+
+            <Box component="footer" sx={{ borderTop: '1px solid', borderColor: 'divider', py: 2, textAlign: 'center' }}>
+                <Link component={RouterLink} to="/privacy" variant="caption" color="text.secondary" underline="hover">
+                    Gizlilik Politikası
+                </Link>
+            </Box>
+        </Box>
     );
 }
 

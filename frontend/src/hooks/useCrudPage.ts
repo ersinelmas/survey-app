@@ -7,22 +7,26 @@ interface UseCrudPageOptions<T> {
     fetchPage: (page: number, pageSize: number) => Promise<PagedResult<T>>;
     remove: (id: string) => Promise<void>;
     deleteConfirmMessage: string;
+    deleteSuccessMessage?: string;
     initialPageSize?: number;
+    initialDialogOpen?: boolean;
 }
 
 export function useCrudPage<T>({
     fetchPage,
     remove,
     deleteConfirmMessage,
+    deleteSuccessMessage = 'Kayıt silindi.',
     initialPageSize = 10,
+    initialDialogOpen = false,
 }: UseCrudPageOptions<T>) {
-    const { showError } = useSnackbar();
+    const { showError, showSuccess } = useSnackbar();
     const [items, setItems] = useState<T[]>([]);
     const [loading, setLoading] = useState(true);
     const [page, setPageState] = useState(1);
     const [pageSize, setPageSize] = useState(initialPageSize);
     const [totalCount, setTotalCount] = useState(0);
-    const [dialogOpen, setDialogOpen] = useState(false);
+    const [dialogOpen, setDialogOpen] = useState(initialDialogOpen);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
@@ -107,6 +111,7 @@ export function useCrudPage<T>({
         try {
             await remove(confirmDeleteId);
             setConfirmDeleteId(null);
+            showSuccess(deleteSuccessMessage);
             if (items.length === 1 && page > 1) {
                 setLoading(true);
                 setPageState(page - 1);
@@ -118,15 +123,18 @@ export function useCrudPage<T>({
         } finally {
             setDeleting(false);
         }
-    }, [confirmDeleteId, deleting, items.length, loadPage, page, pageSize, remove, showError]);
+    }, [confirmDeleteId, deleteSuccessMessage, deleting, items.length, loadPage, page, pageSize, remove, showError, showSuccess]);
 
-    const runSave = async (action: () => Promise<void>) => {
+    const runSave = async (action: () => Promise<void>, successMessage?: string) => {
         if (saving) return;
         setSaving(true);
         setError('');
         try {
             await action();
             setDialogOpen(false);
+            if (successMessage) {
+                showSuccess(successMessage);
+            }
             await reload();
         } catch (err) {
             setError(extractErrorMessage(err));

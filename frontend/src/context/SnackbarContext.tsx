@@ -26,8 +26,13 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
     return (
         <SnackbarContext.Provider value={value}>
             {children}
-            <Snackbar open={open} autoHideDuration={5000} onClose={handleClose}>
-                <Alert onClose={handleClose} severity={severity} sx={{ width: '100%' }}>
+            <Snackbar
+                open={open}
+                autoHideDuration={4500}
+                onClose={handleClose}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            >
+                <Alert onClose={handleClose} severity={severity} variant="filled" sx={{ width: '100%', boxShadow: 3 }}>
                     {message}
                 </Alert>
             </Snackbar>

@@ -1,19 +1,28 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-    Box, Paper, Typography, TextField, Button, Divider, Alert,
-    Dialog, DialogTitle, DialogContent, DialogActions, DialogContentText,
+    Alert, Avatar, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText,
+    DialogTitle, Divider, Paper, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import {
+    DarkModeOutlined, DownloadOutlined, LightModeOutlined, SettingsBrightnessOutlined,
+} from '@mui/icons-material';
 import Layout from '../components/Layout';
-import BackButton from '../components/BackButton';
+import PageHeader from '../components/PageHeader';
+import PasswordField from '../components/PasswordField';
 import { useAuth } from '../context/useAuth';
 import { useSnackbar } from '../context/useSnackbar';
+import { useThemeMode } from '../context/useThemeMode';
+import type { ThemePreference } from '../context/themeModeContextDef';
 import { changePassword, deleteAccount, getDataExport } from '../api/authApi';
 import { extractErrorMessage } from '../api/errorHelper';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 function ProfilePage() {
-    const { email, logout, updateAuthSession } = useAuth();
+    useDocumentTitle('Profilim');
+    const { email, isAdmin, logout, updateAuthSession } = useAuth();
     const { showSuccess, showError } = useSnackbar();
+    const { preference, systemMode, setPreference } = useThemeMode();
     const navigate = useNavigate();
 
     const [currentPassword, setCurrentPassword] = useState('');
@@ -60,6 +69,7 @@ function ProfilePage() {
             link.click();
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
+            showSuccess('Verileriniz JSON dosyası olarak indirildi.');
         } catch (err) {
             showError(extractErrorMessage(err));
         } finally {
@@ -89,70 +99,139 @@ function ProfilePage() {
         }
     };
 
+    const avatarLetter = email ? email.charAt(0).toUpperCase() : '?';
+
     return (
         <Layout>
-            <BackButton label="Panele Dön" onClick={() => navigate('/dashboard')} />
-            <Box sx={{ maxWidth: 480, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" component="h1" sx={{ mb: 0.5 }}>Profilim</Typography>
-                    <Typography variant="body2" color="text.secondary">{email}</Typography>
-                </Paper>
+            <Box sx={{ maxWidth: 560, mx: 'auto' }}>
+                <PageHeader title="Profil ve Hesap Ayarları" backLabel="Panele Dön" onBack={() => navigate('/dashboard')} />
 
-                <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" component="h2" sx={{ mb: 2 }}>Şifre Değiştir</Typography>
-                    {passwordError && <Alert severity="error" sx={{ mb: 2 }}>{passwordError}</Alert>}
-                    <form onSubmit={handleChangePassword}>
-                        <TextField
-                            label="Mevcut Şifre"
-                            type="password"
-                            autoComplete="current-password"
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <Paper sx={{ p: 3, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+                        <Avatar
+                            sx={{
+                                width: 52,
+                                height: 52,
+                                bgcolor: 'secondary.main',
+                                color: 'secondary.contrastText',
+                                fontSize: 20,
+                                fontWeight: 700,
+                            }}
+                        >
+                            {avatarLetter}
+                        </Avatar>
+                        <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+                            <Typography variant="subtitle1" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                                {email}
+                            </Typography>
+                            <Chip
+                                label={isAdmin ? 'Yönetici Hesabı' : 'Standart Hesap'}
+                                size="small"
+                                color={isAdmin ? 'secondary' : 'default'}
+                                variant="outlined"
+                                sx={{ mt: 0.5 }}
+                            />
+                        </Box>
+                    </Paper>
+
+                    <Paper sx={{ p: 3 }}>
+                        <Typography variant="h6" component="h2" sx={{ mb: 0.5 }}>
+                            Görünüm
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                            Renk temasını seçin. Sistem seçeneği cihaz ayarınızı takip eder (şu an{' '}
+                            {systemMode === 'dark' ? 'Karanlık' : 'Aydınlık'}).
+                        </Typography>
+                        <ToggleButtonGroup
+                            exclusive
                             fullWidth
-                            margin="normal"
-                            value={currentPassword}
-                            onChange={(e) => setCurrentPassword(e.target.value)}
-                            required
-                        />
-                        <TextField
-                            label="Yeni Şifre"
-                            type="password"
-                            autoComplete="new-password"
-                            fullWidth
-                            margin="normal"
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            helperText="En az 8 karakter olmalıdır."
-                            slotProps={{ htmlInput: { minLength: 8, maxLength: 72 } }}
-                            required
-                        />
-                        <Button type="submit" variant="contained" disabled={savingPassword} sx={{ mt: 2 }}>
-                            {savingPassword ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}
+                            size="small"
+                            value={preference}
+                            aria-label="Tema tercihi"
+                            onChange={(_, val: ThemePreference | null) => {
+                                if (val) setPreference(val);
+                            }}
+                        >
+                            <ToggleButton value="system" sx={{ gap: 0.75, textTransform: 'none' }}>
+                                <SettingsBrightnessOutlined fontSize="small" />
+                                Sistem
+                            </ToggleButton>
+                            <ToggleButton value="light" sx={{ gap: 0.75, textTransform: 'none' }}>
+                                <LightModeOutlined fontSize="small" />
+                                Aydınlık
+                            </ToggleButton>
+                            <ToggleButton value="dark" sx={{ gap: 0.75, textTransform: 'none' }}>
+                                <DarkModeOutlined fontSize="small" />
+                                Karanlık
+                            </ToggleButton>
+                        </ToggleButtonGroup>
+                    </Paper>
+
+                    <Paper sx={{ p: 3 }}>
+                        <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>
+                            Şifre Değiştir
+                        </Typography>
+                        {passwordError && <Alert severity="error" sx={{ mb: 2 }}>{passwordError}</Alert>}
+                        <form onSubmit={handleChangePassword}>
+                            <PasswordField
+                                label="Mevcut Şifre"
+                                autoComplete="current-password"
+                                fullWidth
+                                margin="normal"
+                                value={currentPassword}
+                                onChange={(e) => setCurrentPassword(e.target.value)}
+                                required
+                            />
+                            <PasswordField
+                                label="Yeni Şifre"
+                                autoComplete="new-password"
+                                fullWidth
+                                margin="normal"
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                                helperText="En az 8 karakter olmalıdır."
+                                slotProps={{ htmlInput: { minLength: 8, maxLength: 72 } }}
+                                required
+                            />
+                            <Button type="submit" variant="contained" disabled={savingPassword} sx={{ mt: 2 }}>
+                                {savingPassword ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}
+                            </Button>
+                        </form>
+                    </Paper>
+
+                    <Paper sx={{ p: 3 }}>
+                        <Typography variant="h6" component="h2" sx={{ mb: 0.75 }}>
+                            Verilerimi İndir
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                            Hesap bilgilerinizi, sahip olduğunuz anket/soru/cevap şablonlarını ve başkalarının
+                            anketlerine verdiğiniz cevapları JSON dosyası olarak indirebilirsiniz.
+                        </Typography>
+                        <Button
+                            variant="outlined"
+                            startIcon={<DownloadOutlined />}
+                            onClick={handleExportData}
+                            disabled={exporting}
+                        >
+                            {exporting ? 'Hazırlanıyor...' : 'Verilerimi İndir (JSON)'}
                         </Button>
-                    </form>
-                </Paper>
+                    </Paper>
 
-                <Paper sx={{ p: 3 }}>
-                    <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Verilerimi İndir</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                        Hesap bilgilerinizi, sahip olduğunuz anket/soru/cevap şablonlarını ve başkalarının
-                        anketlerine verdiğiniz cevapları JSON dosyası olarak indirebilirsiniz.
-                    </Typography>
-                    <Button variant="outlined" onClick={handleExportData} disabled={exporting}>
-                        {exporting ? 'Hazırlanıyor...' : 'Verilerimi İndir'}
-                    </Button>
-                </Paper>
-
-                <Paper sx={{ p: 3, borderColor: 'error.main', borderWidth: 1, borderStyle: 'solid' }}>
-                    <Typography variant="h6" component="h2" color="error" sx={{ mb: 1 }}>Hesabı Sil</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                        Hesabınızı sildiğinizde size ait tüm anketler, sorular ve cevap şablonları kalıcı olarak silinir.
-                        Anketlerinize başka kullanıcıların verdiği cevaplar ve tamamlama kayıtları da bu anketlerle birlikte silinir.
-                        Bu işlem geri alınamaz.
-                    </Typography>
-                    <Divider sx={{ mb: 2 }} />
-                    <Button variant="outlined" color="error" onClick={openDeleteDialog}>
-                        Hesabımı Sil
-                    </Button>
-                </Paper>
+                    <Paper sx={{ p: 3, borderColor: 'error.main' }}>
+                        <Typography variant="h6" component="h2" color="error" sx={{ mb: 0.75 }}>
+                            Hesabı Sil
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                            Hesabınızı sildiğinizde size ait tüm anketler, sorular ve cevap şablonları kalıcı olarak silinir.
+                            Anketlerinize başka kullanıcıların verdiği cevaplar ve tamamlama kayıtları da bu anketlerle birlikte silinir.
+                            Bu işlem geri alınamaz.
+                        </Typography>
+                        <Divider sx={{ mb: 2 }} />
+                        <Button variant="outlined" color="error" onClick={openDeleteDialog}>
+                            Hesabımı Sil
+                        </Button>
+                    </Paper>
+                </Box>
             </Box>
 
             <Dialog open={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)} fullWidth maxWidth="xs">
@@ -162,9 +241,8 @@ function ProfilePage() {
                         Bu işlem geri alınamaz. Onaylamak için şifreni gir.
                     </DialogContentText>
                     {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
-                    <TextField
+                    <PasswordField
                         label="Şifre"
-                        type="password"
                         autoComplete="current-password"
                         fullWidth
                         autoFocus
@@ -173,7 +251,9 @@ function ProfilePage() {
                     />
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setDeleteDialogOpen(false)} disabled={deleting}>Vazgeç</Button>
+                    <Button onClick={() => setDeleteDialogOpen(false)} disabled={deleting}>
+                        Vazgeç
+                    </Button>
                     <Button
                         color="error"
                         variant="contained"
