@@ -9,4 +9,6 @@ public class User
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public int FailedLoginAttempts { get; set; }
     public DateTime? LockedUntil { get; set; }
+    public DateTime? LegalAcceptedAt { get; set; }
+    public string? LegalAcceptedVersion { get; set; }
 }

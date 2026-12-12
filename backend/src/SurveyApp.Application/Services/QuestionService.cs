@@ -8,6 +8,8 @@ namespace SurveyApp.Application.Services;
 
 public class QuestionService
 {
+    public const int MaxQuestionsPerUser = 200;
+
     private readonly IQuestionRepository _questionRepository;
     private readonly IAnswerTemplateRepository _answerTemplateRepository;
     private readonly ISurveyResponseRepository _responseRepository;
@@ -49,8 +51,11 @@ public class QuestionService
         return MapToDto(question, currentUserId);
     }
 
-    public async Task<QuestionDto> CreateAsync(CreateQuestionRequest request, Guid currentUserId)
+    public async Task<QuestionDto> CreateAsync(CreateQuestionRequest request, Guid currentUserId, bool isAdmin = false)
     {
+        if (!isAdmin && await _questionRepository.CountOwnedByUserAsync(currentUserId) >= MaxQuestionsPerUser)
+            throw new BadRequestException($"En fazla {MaxQuestionsPerUser} soru oluşturabilirsiniz.");
+
         AnswerTemplate? template = null;
         if (request.AnswerTemplateId is { } templateId)
         {
@@ -157,6 +162,9 @@ public class QuestionService
         var source = await _questionRepository.GetByIdAsync(id);
         if (source is null || !(isAdmin || IsVisibleTo(source, currentUserId)))
             throw new NotFoundException("Soru bulunamadı.");
+
+        if (!isAdmin && await _questionRepository.CountOwnedByUserAsync(currentUserId) >= MaxQuestionsPerUser)
+            throw new BadRequestException($"En fazla {MaxQuestionsPerUser} soru oluşturabilirsiniz.");
 
         var copy = new Question
         {

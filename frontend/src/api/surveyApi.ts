@@ -2,9 +2,9 @@ import axiosInstance from './axiosInstance';
 import type { Survey, CreateSurveyRequest, UpdateSurveyRequest, SurveyReport } from '../types/survey';
 import type { PagedResult } from '../types/common';
 
-export const getSurveysPaged = async (page: number, pageSize: number): Promise<PagedResult<Survey>> => {
+export const getSurveysPaged = async (page: number, pageSize: number, all = false): Promise<PagedResult<Survey>> => {
     const response = await axiosInstance.get<PagedResult<Survey>>('/Surveys', {
-        params: { page, pageSize },
+        params: all ? { page, pageSize, all: true } : { page, pageSize },
     });
     return response.data;
 };

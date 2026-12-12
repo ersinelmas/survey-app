@@ -42,7 +42,7 @@ public class AnswerTemplatesController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create(CreateAnswerTemplateRequest request)
     {
-        var template = await _service.CreateAsync(request, User.GetUserId());
+        var template = await _service.CreateAsync(request, User.GetUserId(), User.IsAdmin());
         return CreatedAtAction(nameof(GetById), new { id = template.Id }, template);
     }
 

@@ -79,11 +79,21 @@ function AuthShell({ title, subtitle, children, footer }: AuthShellProps) {
 
                 <Box sx={{ mt: 3, textAlign: 'center' }}>
                     {footer}
-                    <Typography variant="caption" sx={{ mt: 2, display: 'block', color: 'text.secondary' }}>
-                        <Link component={RouterLink} to="/privacy" color="inherit" underline="hover">
-                            Gizlilik Politikası
-                        </Link>
-                    </Typography>
+                    <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                        <Typography variant="caption" color="text.secondary">
+                            <Link component={RouterLink} to="/terms" color="inherit" underline="hover">
+                                Kullanım Koşulları
+                            </Link>
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                            ·
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                            <Link component={RouterLink} to="/privacy" color="inherit" underline="hover">
+                                Gizlilik Politikası
+                            </Link>
+                        </Typography>
+                    </Box>
                 </Box>
             </Paper>
         </Box>

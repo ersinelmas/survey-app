@@ -71,6 +71,11 @@ public class AnswerTemplateRepository : GenericRepository<AnswerTemplate>, IAnsw
             .ToListAsync();
     }
 
+    public async Task<int> CountOwnedByUserAsync(Guid userId)
+    {
+        return await _context.AnswerTemplates.CountAsync(t => t.OwnerId == userId);
+    }
+
     public async Task<(List<AnswerTemplate> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize)
     {
         var query = _context.AnswerTemplates

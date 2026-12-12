@@ -218,4 +218,20 @@ public class QuestionServiceTests
         Assert.True(result.IsDefault);
         Assert.Null(question.OwnerId);
     }
+
+    [Fact]
+    public async Task CreateAsync_WhenStandardUserReachesQuota_ThrowsBadRequestExceptionButAdminIsExempt()
+    {
+        var template = CreateTemplate(null);
+        _answerTemplateRepository.Setup(r => r.GetByIdAsync(template.Id)).ReturnsAsync(template);
+        _questionRepository.Setup(r => r.CountOwnedByUserAsync(_ownerId)).ReturnsAsync(QuestionService.MaxQuestionsPerUser);
+
+        var request = new CreateQuestionRequest { Text = "Fazla Soru", AnswerTemplateId = template.Id };
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(request, _ownerId, isAdmin: false));
+        _questionRepository.Verify(r => r.AddAsync(It.IsAny<Question>()), Times.Never);
+
+        var adminResult = await _sut.CreateAsync(request, _ownerId, isAdmin: true);
+        Assert.Equal("Fazla Soru", adminResult.Text);
+    }
 }

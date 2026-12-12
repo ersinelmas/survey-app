@@ -74,6 +74,11 @@ public class QuestionRepository : GenericRepository<Question>, IQuestionReposito
             .ToListAsync();
     }
 
+    public async Task<int> CountOwnedByUserAsync(Guid userId)
+    {
+        return await _context.Questions.CountAsync(q => q.OwnerId == userId);
+    }
+
     public async Task<(List<Question> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize)
     {
         var query = _context.Questions

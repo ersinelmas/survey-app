@@ -11,5 +11,6 @@ public interface ISurveyRepository : IGenericRepository<Survey>
     void AddAssignment(SurveyAssignment item);
     Task<List<Survey>> GetAllForUserAsync(Guid userId);
     Task<List<Survey>> GetOwnedByUserAsync(Guid userId);
+    Task<int> CountOwnedByUserAsync(Guid userId);
     Task<(List<Survey> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize);
 }

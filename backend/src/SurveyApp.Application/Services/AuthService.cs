@@ -10,6 +10,8 @@ namespace SurveyApp.Application.Services;
 
 public class AuthService
 {
+    public const string CurrentLegalVersion = "2026-12-12";
+
     private const int MaxFailedLoginAttempts = 5;
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan RefreshReuseGracePeriod = TimeSpan.FromSeconds(5);
@@ -21,6 +23,7 @@ public class AuthService
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
     private readonly IUnitOfWork _unitOfWork;
     private readonly int _refreshTokenExpiryDays;
+    private readonly bool _registrationEnabled;
 
     public AuthService(
         IUserRepository userRepository,
@@ -28,7 +31,8 @@ public class AuthService
         IPasswordHasher passwordHasher,
         IJwtTokenGenerator jwtTokenGenerator,
         IUnitOfWork unitOfWork,
-        int refreshTokenExpiryDays)
+        int refreshTokenExpiryDays,
+        bool registrationEnabled = true)
     {
         _userRepository = userRepository;
         _refreshTokenRepository = refreshTokenRepository;
@@ -36,10 +40,17 @@ public class AuthService
         _jwtTokenGenerator = jwtTokenGenerator;
         _unitOfWork = unitOfWork;
         _refreshTokenExpiryDays = refreshTokenExpiryDays;
+        _registrationEnabled = registrationEnabled;
     }
 
     public async Task<AuthTokenResult> RegisterAsync(RegisterRequest request)
     {
+        if (!_registrationEnabled)
+            throw new ForbiddenAccessException("Yeni üye kaydı şu anda kapalıdır.");
+
+        if (!request.AcceptLegalTerms)
+            throw new BadRequestException("Devam etmek için Kullanım Koşulları ve Gizlilik Politikası'nı kabul etmelisiniz.");
+
         var normalizedEmail = NormalizeEmail(request.Email);
         var existingUser = await _userRepository.GetByEmailAsync(normalizedEmail);
         if (existingUser is not null)
@@ -49,7 +60,9 @@ public class AuthService
         {
             Id = Guid.NewGuid(),
             Email = normalizedEmail,
-            PasswordHash = _passwordHasher.Hash(request.Password)
+            PasswordHash = _passwordHasher.Hash(request.Password),
+            LegalAcceptedAt = DateTime.UtcNow,
+            LegalAcceptedVersion = CurrentLegalVersion
         };
 
         AuthTokenResult result = null!;

@@ -106,6 +106,8 @@ public class AccountService
                 Email = user.Email,
                 IsAdmin = user.IsAdmin,
                 CreatedAt = user.CreatedAt,
+                LegalAcceptedAt = user.LegalAcceptedAt,
+                LegalAcceptedVersion = user.LegalAcceptedVersion,
             },
             OwnedSurveys = ownedSurveys.Select(s => new OwnedSurveyExportDto
             {

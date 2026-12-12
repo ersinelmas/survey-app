@@ -27,6 +27,7 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
         var items = await _context.Surveys
             .AsNoTracking()
             .AsSplitQuery()
+            .Include(s => s.Owner)
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
             .OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id)
@@ -40,6 +41,7 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
     {
         return await _context.Surveys
             .AsSplitQuery()
+            .Include(s => s.Owner)
             .Include(s => s.SurveyQuestions).ThenInclude(sq => sq.Question)
             .Include(s => s.Assignments).ThenInclude(a => a.User)
             .FirstOrDefaultAsync(s => s.Id == id);
@@ -93,6 +95,11 @@ public class SurveyRepository : GenericRepository<Survey>, ISurveyRepository
             .Include(s => s.Assignments)
             .Where(s => s.OwnerId == userId)
             .ToListAsync();
+    }
+
+    public async Task<int> CountOwnedByUserAsync(Guid userId)
+    {
+        return await _context.Surveys.CountAsync(s => s.OwnerId == userId);
     }
 
     public async Task<(List<Survey> Items, int TotalCount)> GetPagedForUserAsync(Guid userId, int page, int pageSize)

@@ -132,13 +132,15 @@ builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+var registrationEnabled = builder.Configuration.GetValue<bool>("Registration:Enabled", true);
 builder.Services.AddScoped<AuthService>(sp => new AuthService(
     sp.GetRequiredService<IUserRepository>(),
     sp.GetRequiredService<IRefreshTokenRepository>(),
     sp.GetRequiredService<IPasswordHasher>(),
     sp.GetRequiredService<IJwtTokenGenerator>(),
     sp.GetRequiredService<IUnitOfWork>(),
-    refreshTokenExpiryDays));
+    refreshTokenExpiryDays,
+    registrationEnabled));
 builder.Services.AddScoped<IAnswerTemplateRepository, AnswerTemplateRepository>();
 builder.Services.AddScoped<AnswerTemplateService>();
 builder.Services.AddScoped<IQuestionRepository, QuestionRepository>();

@@ -25,6 +25,7 @@ export interface Survey {
     isActive: boolean;
     isPublic: boolean;
     requireLoginForPublicResponses: boolean;
+    ownerEmail?: string | null;
     questions: SurveyQuestionItem[];
     assignedUsers: SurveyAssignedUser[];
 }

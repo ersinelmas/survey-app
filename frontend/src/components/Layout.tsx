@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import {
     AssignmentOutlined, Close, DarkModeOutlined, DashboardOutlined, EventAvailableOutlined,
-    HelpOutlineOutlined, KeyboardArrowDown, LightModeOutlined, ListAltOutlined, Logout,
+    GavelOutlined, HelpOutlineOutlined, KeyboardArrowDown, LightModeOutlined, ListAltOutlined, Logout,
     Menu as MenuIcon, PersonOutlined, PolicyOutlined,
 } from '@mui/icons-material';
 import { useAuth } from '../context/useAuth';
@@ -236,6 +236,17 @@ function Layout({ children }: { children: ReactNode }) {
                                     </ListItemIcon>
                                     Gizlilik Politikası
                                 </MenuItem>
+                                <MenuItem
+                                    onClick={() => {
+                                        setMenuAnchor(null);
+                                        navigate('/terms');
+                                    }}
+                                >
+                                    <ListItemIcon>
+                                        <GavelOutlined fontSize="small" />
+                                    </ListItemIcon>
+                                    Kullanım Koşulları
+                                </MenuItem>
                                 <Divider />
                                 <MenuItem onClick={handleLogout} sx={{ color: 'error.main' }}>
                                     <ListItemIcon sx={{ color: 'error.main' }}>
@@ -351,9 +362,17 @@ function Layout({ children }: { children: ReactNode }) {
                     <Typography variant="caption" color="text.secondary">
                         Survey App · Anket ve geri bildirim platformu
                     </Typography>
-                    <Link component={RouterLink} to="/privacy" variant="caption" color="text.secondary" underline="hover">
-                        Gizlilik Politikası
-                    </Link>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                        <Link component={RouterLink} to="/terms" variant="caption" color="text.secondary" underline="hover">
+                            Kullanım Koşulları
+                        </Link>
+                        <Typography variant="caption" color="text.secondary">
+                            ·
+                        </Typography>
+                        <Link component={RouterLink} to="/privacy" variant="caption" color="text.secondary" underline="hover">
+                            Gizlilik Politikası
+                        </Link>
+                    </Box>
                 </Container>
             </Box>
         </Box>

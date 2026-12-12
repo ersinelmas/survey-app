@@ -18,6 +18,8 @@ public class UserExportDto
     public string Email { get; set; } = string.Empty;
     public bool IsAdmin { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateTime? LegalAcceptedAt { get; set; }
+    public string? LegalAcceptedVersion { get; set; }
 }
 
 public class OwnedSurveyExportDto

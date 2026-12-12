@@ -147,6 +147,11 @@ function PublicFillSurveyPage() {
     };
 
     const themeLabel = mode === 'dark' ? 'Aydınlık moda geç' : 'Karanlık moda geç';
+    const reportAbuseHref = `mailto:contact@ersinelmas.com?subject=${encodeURIComponent(
+        `Anket İhlal Bildirimi (${surveyId ?? ''})`
+    )}&body=${encodeURIComponent(
+        `Bildirilen anket bağlantısı: ${typeof window !== 'undefined' ? window.location.href : ''}\n\nİhlal nedeni / açıklama:\n`
+    )}`;
 
     return (
         <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -325,6 +330,16 @@ function PublicFillSurveyPage() {
                                     </Button>
                                 </Box>
                             </form>
+
+                            <Paper variant="outlined" sx={{ p: 2, mt: 3, borderRadius: 2 }}>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.6 }}>
+                                    Bu anket Survey App tarafından değil, bir platform kullanıcısı tarafından oluşturulmuştur.
+                                    Şifre, kart bilgisi veya hassas kişisel verilerinizi paylaşmayın.{' '}
+                                    <Link href={reportAbuseHref} color="secondary" sx={{ fontWeight: 600 }}>
+                                        Kötüye Kullanım Bildir
+                                    </Link>
+                                </Typography>
+                            </Paper>
                         </>
                     )}
 
@@ -361,9 +376,33 @@ function PublicFillSurveyPage() {
                 </Box>
             </Container>
 
-            <Box component="footer" sx={{ borderTop: '1px solid', borderColor: 'divider', py: 2, textAlign: 'center' }}>
+            <Box
+                component="footer"
+                sx={{
+                    borderTop: '1px solid',
+                    borderColor: 'divider',
+                    py: 2,
+                    px: 2,
+                    display: 'flex',
+                    justifyContent: 'center',
+                    gap: 1.5,
+                    flexWrap: 'wrap',
+                }}
+            >
+                <Link component={RouterLink} to="/terms" variant="caption" color="text.secondary" underline="hover">
+                    Kullanım Koşulları
+                </Link>
+                <Typography variant="caption" color="text.secondary">
+                    ·
+                </Typography>
                 <Link component={RouterLink} to="/privacy" variant="caption" color="text.secondary" underline="hover">
                     Gizlilik Politikası
+                </Link>
+                <Typography variant="caption" color="text.secondary">
+                    ·
+                </Typography>
+                <Link href={reportAbuseHref} variant="caption" color="text.secondary" underline="hover">
+                    Kötüye Kullanım Bildir
                 </Link>
             </Box>
         </Box>

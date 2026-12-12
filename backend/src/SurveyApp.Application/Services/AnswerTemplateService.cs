@@ -8,6 +8,8 @@ namespace SurveyApp.Application.Services;
 
 public class AnswerTemplateService
 {
+    public const int MaxTemplatesPerUser = 50;
+
     private readonly IAnswerTemplateRepository _repository;
     private readonly ISurveyResponseRepository _responseRepository;
 
@@ -44,8 +46,11 @@ public class AnswerTemplateService
         return MapToDto(template, currentUserId);
     }
 
-    public async Task<AnswerTemplateDto> CreateAsync(CreateAnswerTemplateRequest request, Guid currentUserId)
+    public async Task<AnswerTemplateDto> CreateAsync(CreateAnswerTemplateRequest request, Guid currentUserId, bool isAdmin = false)
     {
+        if (!isAdmin && await _repository.CountOwnedByUserAsync(currentUserId) >= MaxTemplatesPerUser)
+            throw new BadRequestException($"En fazla {MaxTemplatesPerUser} cevap şablonu oluşturabilirsiniz.");
+
         var template = new AnswerTemplate
         {
             Id = Guid.NewGuid(),
@@ -165,6 +170,9 @@ public class AnswerTemplateService
         var source = await _repository.GetByIdAsync(id);
         if (source is null || !(isAdmin || IsVisibleTo(source, currentUserId)))
             throw new NotFoundException("Cevap şablonu bulunamadı.");
+
+        if (!isAdmin && await _repository.CountOwnedByUserAsync(currentUserId) >= MaxTemplatesPerUser)
+            throw new BadRequestException($"En fazla {MaxTemplatesPerUser} cevap şablonu oluşturabilirsiniz.");
 
         var copy = new AnswerTemplate
         {

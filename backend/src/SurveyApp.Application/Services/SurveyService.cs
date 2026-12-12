@@ -8,6 +8,8 @@ namespace SurveyApp.Application.Services;
 
 public class SurveyService
 {
+    public const int MaxSurveysPerUser = 25;
+
     private readonly ISurveyRepository _surveyRepository;
     private readonly IQuestionRepository _questionRepository;
     private readonly IUserRepository _userRepository;
@@ -43,6 +45,18 @@ public class SurveyService
         };
     }
 
+    public async Task<PagedResult<SurveyDto>> GetPagedAllAsync(int page, int pageSize)
+    {
+        var (items, totalCount) = await _surveyRepository.GetPagedAsync(page, pageSize);
+        return new PagedResult<SurveyDto>
+        {
+            Items = items.Select(MapToDto).ToList(),
+            TotalCount = totalCount,
+            Page = page,
+            PageSize = pageSize
+        };
+    }
+
     public async Task<SurveyDto> GetByIdAsync(Guid id, Guid currentUserId, bool isAdmin)
     {
         var survey = await _surveyRepository.GetByIdAsync(id);
@@ -52,8 +66,11 @@ public class SurveyService
         return MapToDto(survey);
     }
 
-    public async Task<SurveyDto> CreateAsync(CreateSurveyRequest request, Guid currentUserId)
+    public async Task<SurveyDto> CreateAsync(CreateSurveyRequest request, Guid currentUserId, bool isAdmin = false)
     {
+        if (!isAdmin && await _surveyRepository.CountOwnedByUserAsync(currentUserId) >= MaxSurveysPerUser)
+            throw new BadRequestException($"En fazla {MaxSurveysPerUser} anket oluşturabilirsiniz.");
+
         var survey = new Survey
         {
             Id = Guid.NewGuid(),
@@ -304,6 +321,7 @@ public class SurveyService
             IsActive = survey.IsActive,
             IsPublic = survey.IsPublic,
             RequireLoginForPublicResponses = survey.RequireLoginForPublicResponses,
+            OwnerEmail = survey.Owner?.Email,
             Questions = survey.SurveyQuestions
                 .OrderBy(sq => sq.Order)
                 .Select(sq => new SurveyQuestionDto

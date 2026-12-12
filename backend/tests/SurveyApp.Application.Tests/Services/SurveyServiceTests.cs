@@ -332,4 +332,22 @@ public class SurveyServiceTests
         _surveyRepository.Verify(r => r.AddSurveyQuestion(It.Is<SurveyQuestion>(
             sq => sq.SurveyId == existingSurvey.Id && sq.QuestionId == requiredQ.Id && !sq.IsRequired)), Times.Once);
     }
+
+    [Fact]
+    public async Task CreateAsync_WhenStandardUserReachesQuota_ThrowsBadRequestExceptionButAdminIsExempt()
+    {
+        SetUpAddAsyncCapture();
+        var question = new Question { Id = Guid.NewGuid(), Text = "Soru", OwnerId = _ownerId };
+        _questionRepository.Setup(r => r.GetByIdsAsync(It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new List<Question> { question });
+        _surveyRepository.Setup(r => r.CountOwnedByUserAsync(_ownerId)).ReturnsAsync(SurveyService.MaxSurveysPerUser);
+
+        var request = new CreateSurveyRequest { Title = "Fazla Anket", QuestionIds = new List<Guid> { question.Id } };
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(request, _ownerId, isAdmin: false));
+        _surveyRepository.Verify(r => r.AddAsync(It.IsAny<Survey>()), Times.Never);
+
+        var adminResult = await _sut.CreateAsync(request, _ownerId, isAdmin: true);
+        Assert.Equal("Fazla Anket", adminResult.Title);
+    }
 }

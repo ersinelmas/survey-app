@@ -10,6 +10,7 @@ public class SurveyDto
     public bool IsActive { get; set; }
     public bool IsPublic { get; set; }
     public bool RequireLoginForPublicResponses { get; set; }
+    public string? OwnerEmail { get; set; }
     public List<SurveyQuestionDto> Questions { get; set; } = new();
     public List<SurveyAssignedUserDto> AssignedUsers { get; set; } = new();
 }

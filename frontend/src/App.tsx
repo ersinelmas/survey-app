@@ -16,6 +16,7 @@ const FillSurveyPage = lazy(() => import('./pages/FillSurveyPage'));
 const PublicFillSurveyPage = lazy(() => import('./pages/PublicFillSurveyPage'));
 const SurveyReportPage = lazy(() => import('./pages/SurveyReportPage'));
 const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
+const TermsOfUsePage = lazy(() => import('./pages/TermsOfUsePage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
@@ -37,6 +38,7 @@ function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
+              <Route path="/terms" element={<TermsOfUsePage />} />
               <Route path="/public/surveys/:surveyId" element={<PublicFillSurveyPage />} />
               <Route
                 path="/"

@@ -16,5 +16,8 @@ public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
             .NotEmpty().WithMessage("Şifre boş olamaz.")
             .MinimumLength(8).WithMessage("Şifre en az 8 karakter olmalıdır.")
             .MaximumLength(72).WithMessage("Şifre en fazla 72 karakter olmalıdır.");
+
+        RuleFor(x => x.AcceptLegalTerms)
+            .Equal(true).WithMessage("Devam etmek için Kullanım Koşulları ve Gizlilik Politikası'nı kabul etmelisiniz.");
     }
 }

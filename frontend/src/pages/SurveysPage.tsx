@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
     Divider, FormControlLabel, Grid, IconButton, InputAdornment, Paper, Stack, Switch, Table,
     TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField,
-    Tooltip, Typography, useMediaQuery, useTheme,
+    ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import {
     Add, ArrowDownward, ArrowUpward, Assessment, AssignmentOutlined, Check, Clear, Close,
@@ -24,11 +24,14 @@ import type { Survey } from '../types/survey';
 import type { Question } from '../types/question';
 import type { UserSearchResult } from '../types/user';
 import { useCrudPage } from '../hooks/useCrudPage';
+import { useAuth } from '../context/useAuth';
 import { useSnackbar } from '../context/useSnackbar';
 import { extractErrorMessage } from '../api/errorHelper';
 import { fontFamilyMono } from '../theme';
 import { addDaysToDateString, formatDate, getLocalTodayDateString } from '../utils/date';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+
+const EMAIL_EXACT_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface QuestionOptionItem {
     id: string;
@@ -54,7 +57,14 @@ function SurveysPage() {
     const navigate = useNavigate();
     const location = useLocation();
     const shouldOpenCreate = Boolean((location.state as { openCreate?: boolean } | null)?.openCreate);
+    const { isAdmin } = useAuth();
     const { showError, showSuccess } = useSnackbar();
+    const [moderationScope, setModerationScope] = useState<'mine' | 'all'>('mine');
+    const fetchSurveys = useCallback(
+        (targetPage: number, targetPageSize: number) =>
+            getSurveysPaged(targetPage, targetPageSize, isAdmin && moderationScope === 'all'),
+        [isAdmin, moderationScope]
+    );
 
     const today = getLocalTodayDateString();
     const defaultEnd = addDaysToDateString(today, 7);
@@ -65,7 +75,7 @@ function SurveysPage() {
         error, setError, saving, confirmDeleteId, deleting, deleteConfirmMessage,
         requestDelete, cancelDelete, confirmDelete, runSave,
     } = useCrudPage<Survey>({
-        fetchPage: getSurveysPaged,
+        fetchPage: fetchSurveys,
         remove: deleteSurvey,
         deleteConfirmMessage: 'Bu anketi silmek istediğinize emin misiniz?',
         deleteSuccessMessage: 'Anket silindi.',
@@ -101,7 +111,7 @@ function SurveysPage() {
         const controller = new AbortController();
 
         const timeout = setTimeout(() => {
-            if (query.length < 3) {
+            if (!EMAIL_EXACT_REGEX.test(query)) {
                 setUserSearchResults([]);
                 setUserSearchLoading(false);
                 return;
@@ -354,6 +364,8 @@ function SurveysPage() {
     const optionalQuestionsCount = selectedQuestions.length - requiredQuestionsCount;
     const hasActiveFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
 
+    const showOwnerColumn = isAdmin && moderationScope === 'all';
+
     return (
         <Layout>
             <PageHeader
@@ -361,9 +373,32 @@ function SurveysPage() {
                 subtitle="Anketlerinizi yayınlayın, katılımcı atayın ve sonuç raporlarını inceleyin."
                 badge={!loading && totalCount > 0 ? <Chip label={`${totalCount} anket`} size="small" /> : undefined}
                 action={
-                    <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
-                        Yeni Anket
-                    </Button>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                        {isAdmin && (
+                            <ToggleButtonGroup
+                                exclusive
+                                size="small"
+                                value={moderationScope}
+                                aria-label="Anket kapsamı"
+                                onChange={(_, val: 'mine' | 'all' | null) => {
+                                    if (val) {
+                                        setModerationScope(val);
+                                        setPage(1);
+                                    }
+                                }}
+                            >
+                                <ToggleButton value="mine" sx={{ textTransform: 'none' }}>
+                                    Benim Anketlerim
+                                </ToggleButton>
+                                <ToggleButton value="all" sx={{ textTransform: 'none' }}>
+                                    Tüm Anketler
+                                </ToggleButton>
+                            </ToggleButtonGroup>
+                        )}
+                        <Button variant="contained" startIcon={<Add />} onClick={openCreateDialog}>
+                            Yeni Anket
+                        </Button>
+                    </Box>
                 }
             />
 
@@ -458,6 +493,9 @@ function SurveysPage() {
                                     key={survey.id}
                                     title={survey.title}
                                     fields={[
+                                        ...(showOwnerColumn
+                                            ? [{ label: 'SAHİBİ', value: survey.ownerEmail ?? '—' }]
+                                            : []),
                                         {
                                             label: 'TARİH ARALIĞI',
                                             value: (
@@ -504,6 +542,7 @@ function SurveysPage() {
                                     <TableHead>
                                         <TableRow>
                                             <TableCell>Başlık</TableCell>
+                                            {showOwnerColumn && <TableCell>Sahibi</TableCell>}
                                             <TableCell>Tarih Aralığı</TableCell>
                                             <TableCell>Durum</TableCell>
                                             <TableCell>Kapsam</TableCell>
@@ -514,6 +553,11 @@ function SurveysPage() {
                                         {filteredSurveys.map((survey) => (
                                             <TableRow key={survey.id}>
                                                 <TableCell sx={{ fontWeight: 500 }}>{survey.title}</TableCell>
+                                                {showOwnerColumn && (
+                                                    <TableCell sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>
+                                                        {survey.ownerEmail ?? '—'}
+                                                    </TableCell>
+                                                )}
                                                 <TableCell sx={{ fontFamily: fontFamilyMono, fontSize: '0.8125rem', whiteSpace: 'nowrap' }}>
                                                     {formatDate(survey.startDate)} - {formatDate(survey.endDate)}
                                                 </TableCell>
@@ -754,16 +798,16 @@ function SurveysPage() {
                         onInputChange={(_, newInputValue) => setUserSearchInput(newInputValue)}
                         onChange={(_, newValue) => setSelectedUsers(newValue)}
                         noOptionsText={
-                            userSearchInput.trim().length < 3
-                                ? 'Aramak için en az 3 karakter yazın'
-                                : 'Kullanıcı bulunamadı'
+                            !EMAIL_EXACT_REGEX.test(userSearchInput.trim())
+                                ? 'Tam e-posta adresi girin (örn. kullanici@ornek.com)'
+                                : 'Bu e-posta adresine sahip kullanıcı bulunamadı'
                         }
                         renderInput={(params) => (
                             <TextField
                                 {...params}
-                                label="Atanacak Kullanıcılar (e-posta ile ara)"
+                                label="Atanacak Kullanıcılar (tam e-posta adresi)"
                                 margin="normal"
-                                helperText="Kullanıcının e-posta adresinden en az 3 karakter yazarak arayın."
+                                helperText="Gizlilik gereği kullanıcının tam e-posta adresini yazarak arayın."
                             />
                         )}
                     />

@@ -19,8 +19,14 @@ public class SurveysController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] int? page, [FromQuery] int? pageSize)
+    public async Task<IActionResult> GetAll([FromQuery] int? page, [FromQuery] int? pageSize, [FromQuery] bool all = false)
     {
+        if (all && User.IsAdmin())
+        {
+            var allResult = await _service.GetPagedAllAsync(Math.Max(page ?? 1, 1), Math.Clamp(pageSize ?? 20, 1, 100));
+            return Ok(allResult);
+        }
+
         if (page is null && pageSize is null)
         {
             var surveys = await _service.GetAllAsync(User.GetUserId());
@@ -41,7 +47,7 @@ public class SurveysController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create(CreateSurveyRequest request)
     {
-        var survey = await _service.CreateAsync(request, User.GetUserId());
+        var survey = await _service.CreateAsync(request, User.GetUserId(), User.IsAdmin());
         return CreatedAtAction(nameof(GetById), new { id = survey.Id }, survey);
     }
 

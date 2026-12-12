@@ -6,9 +6,8 @@ namespace SurveyApp.Application.Services;
 
 public class UserService
 {
-    private const int MinSearchQueryLength = 3;
     private const int MaxSearchQueryLength = 254;
-    private const int MaxSearchResults = 10;
+    private const int MaxSearchResults = 1;
 
     private readonly IUserRepository _userRepository;
 
@@ -54,7 +53,7 @@ public class UserService
             return new List<UserSearchDto>();
 
         var trimmed = query.Trim();
-        if (trimmed.Length < MinSearchQueryLength || trimmed.Length > MaxSearchQueryLength)
+        if (!IsPlausibleExactEmail(trimmed))
             return new List<UserSearchDto>();
 
         var users = await _userRepository.SearchByEmailAsync(trimmed, MaxSearchResults);
@@ -63,5 +62,19 @@ public class UserService
             Id = u.Id,
             Email = u.Email
         }).ToList();
+    }
+
+    private static bool IsPlausibleExactEmail(string value)
+    {
+        if (value.Length > MaxSearchQueryLength || value.Any(char.IsWhiteSpace))
+            return false;
+
+        var atIndex = value.IndexOf('@');
+        if (atIndex <= 0 || atIndex != value.LastIndexOf('@'))
+            return false;
+
+        var domain = value[(atIndex + 1)..];
+        var dotIndex = domain.IndexOf('.');
+        return dotIndex > 0 && dotIndex < domain.Length - 1;
     }
 }

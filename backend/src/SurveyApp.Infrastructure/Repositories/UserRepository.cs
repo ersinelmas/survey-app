@@ -41,16 +41,14 @@ public class UserRepository : GenericRepository<User>, IUserRepository
 
     public async Task<List<User>> SearchByEmailAsync(string query, int limit)
     {
-        var escaped = query
-            .Replace("\\", "\\\\")
-            .Replace("%", "\\%")
-            .Replace("_", "\\_");
+        var normalized = query.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalized) || limit <= 0)
+            return new List<User>();
 
         return await _context.Users
             .AsNoTracking()
-            .Where(u => EF.Functions.ILike(u.Email, $"%{escaped}%", "\\"))
-            .OrderBy(u => u.Email)
-            .Take(limit)
+            .Where(u => u.Email.ToLower() == normalized)
+            .Take(1)
             .ToListAsync();
     }
 

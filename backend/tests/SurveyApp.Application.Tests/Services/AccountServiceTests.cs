@@ -107,7 +107,8 @@ public class AccountServiceTests
     public async Task GetDataExportAsync_ReturnsAllOwnedDataAndGroupedResponses()
     {
         var userId = Guid.NewGuid();
-        var user = new User { Id = userId, Email = "user@test.com", IsAdmin = false };
+        var acceptedAt = new DateTime(2026, 12, 12, 18, 0, 0, DateTimeKind.Utc);
+        var user = new User { Id = userId, Email = "user@test.com", IsAdmin = false, LegalAcceptedAt = acceptedAt, LegalAcceptedVersion = "2026-12-12" };
         var survey = new Survey { Id = Guid.NewGuid(), Title = "Anketim", OwnerId = userId };
         var question = new Question { Id = Guid.NewGuid(), Text = "Soru 1", Type = QuestionType.FreeText, OwnerId = userId };
         var template = new AnswerTemplate
@@ -140,6 +141,8 @@ public class AccountServiceTests
         var export = await _sut.GetDataExportAsync(userId);
 
         Assert.Equal("user@test.com", export.Account.Email);
+        Assert.Equal(acceptedAt, export.Account.LegalAcceptedAt);
+        Assert.Equal("2026-12-12", export.Account.LegalAcceptedVersion);
         Assert.Single(export.OwnedSurveys);
         Assert.Single(export.OwnedQuestions);
         Assert.Single(export.OwnedAnswerTemplates);

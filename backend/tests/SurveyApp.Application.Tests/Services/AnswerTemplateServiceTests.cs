@@ -227,4 +227,25 @@ public class AnswerTemplateServiceTests
         Assert.False(result.IsDefault);
         Assert.Equal(_ownerId, template.OwnerId);
     }
+
+    [Fact]
+    public async Task CreateAsync_WhenStandardUserReachesQuota_ThrowsBadRequestExceptionButAdminIsExempt()
+    {
+        _repository.Setup(r => r.CountOwnedByUserAsync(_ownerId)).ReturnsAsync(AnswerTemplateService.MaxTemplatesPerUser);
+        var request = new CreateAnswerTemplateRequest
+        {
+            Name = "Fazla Şablon",
+            Options = new List<CreateAnswerOptionRequest>
+            {
+                new() { Text = "Evet", Order = 1 },
+                new() { Text = "Hayır", Order = 2 },
+            }
+        };
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(request, _ownerId, isAdmin: false));
+        _repository.Verify(r => r.AddAsync(It.IsAny<AnswerTemplate>()), Times.Never);
+
+        var adminResult = await _sut.CreateAsync(request, _ownerId, isAdmin: true);
+        Assert.Equal("Fazla Şablon", adminResult.Name);
+    }
 }

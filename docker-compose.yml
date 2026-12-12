@@ -43,6 +43,7 @@ services:
       DOTNET_GCHeapHardLimit: "0x14000000"
       DataProtection__KeyPath: "/var/dataprotection-keys"
       AllowedHosts: ${ALLOWED_HOSTS:-*}
+      Registration__Enabled: ${REGISTRATION_ENABLED:-true}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

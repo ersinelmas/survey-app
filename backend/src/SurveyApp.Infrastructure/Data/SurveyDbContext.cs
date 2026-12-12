@@ -26,6 +26,7 @@ public class SurveyDbContext : DbContext
         modelBuilder.Entity<User>(entity =>
         {
             entity.Property(u => u.Email).HasMaxLength(254);
+            entity.Property(u => u.LegalAcceptedVersion).HasMaxLength(32);
         });
 
         modelBuilder.Entity<RefreshToken>(entity =>

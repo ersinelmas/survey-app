@@ -42,7 +42,7 @@ public class QuestionsController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create(CreateQuestionRequest request)
     {
-        var question = await _service.CreateAsync(request, User.GetUserId());
+        var question = await _service.CreateAsync(request, User.GetUserId(), User.IsAdmin());
         return CreatedAtAction(nameof(GetById), new { id = question.Id }, question);
     }
 

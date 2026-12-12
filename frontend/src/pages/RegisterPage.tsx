@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, LinearProgress, Link, TextField, Typography } from '@mui/material';
+import {
+    Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, Link, TextField, Typography,
+} from '@mui/material';
 import { CheckCircleOutlined, RadioButtonUnchecked } from '@mui/icons-material';
 import AuthShell from '../components/AuthShell';
 import PasswordField from '../components/PasswordField';
@@ -13,6 +15,7 @@ function RegisterPage() {
     useDocumentTitle('Kayıt Ol');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [acceptLegalTerms, setAcceptLegalTerms] = useState(false);
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const { register } = useAuth();
@@ -28,10 +31,14 @@ function RegisterPage() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (submitting) return;
+        if (!acceptLegalTerms) {
+            setError('Devam etmek için Kullanım Koşulları ve Gizlilik Politikası\'nı kabul etmelisiniz.');
+            return;
+        }
         setError('');
         setSubmitting(true);
         try {
-            await register({ email, password });
+            await register({ email, password, acceptLegalTerms });
             navigate(getSafeRedirectPath(redirectParam, '/'));
         } catch (err) {
             setError(extractErrorMessage(err));
@@ -93,6 +100,33 @@ function RegisterPage() {
                         En az 8 karakter olmalıdır.
                     </Typography>
                 )}
+
+                <FormControlLabel
+                    sx={{ mt: 2, alignItems: 'flex-start', '& .MuiCheckbox-root': { pt: 0.25 } }}
+                    control={
+                        <Checkbox
+                            size="small"
+                            color="secondary"
+                            checked={acceptLegalTerms}
+                            onChange={(e) => setAcceptLegalTerms(e.target.checked)}
+                            required
+                        />
+                    }
+                    label={
+                        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5, display: 'block' }}>
+                            18 yaşından büyük olduğumu beyan eder,{' '}
+                            <Link component={RouterLink} to="/terms" color="secondary" sx={{ fontWeight: 600 }}>
+                                Kullanım Koşulları
+                            </Link>
+                            &apos;nı ve{' '}
+                            <Link component={RouterLink} to="/privacy" color="secondary" sx={{ fontWeight: 600 }}>
+                                Gizlilik Politikası
+                            </Link>
+                            &apos;nı okuduğumu ve kabul ettiğimi onaylarım.
+                        </Typography>
+                    }
+                />
+
                 <Button type="submit" variant="contained" size="large" fullWidth disabled={submitting} sx={{ mt: 2.5 }}>
                     {submitting ? 'Kayıt Yapılıyor...' : 'Kayıt Ol'}
                 </Button>

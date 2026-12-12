@@ -16,13 +16,16 @@ public class ValidatorTests
     {
         var validator = new RegisterRequestValidator();
 
-        var tooShort = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = "1234567" });
+        var tooShort = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = "1234567", AcceptLegalTerms = true });
         Assert.False(tooShort.IsValid);
 
-        var tooLong = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = new string('a', 73) });
+        var tooLong = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = new string('a', 73), AcceptLegalTerms = true });
         Assert.False(tooLong.IsValid);
 
-        var valid = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = "Password123" });
+        var missingConsent = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = "Password123", AcceptLegalTerms = false });
+        Assert.False(missingConsent.IsValid);
+
+        var valid = validator.Validate(new RegisterRequest { Email = "a@b.com", Password = "Password123", AcceptLegalTerms = true });
         Assert.True(valid.IsValid);
     }
 

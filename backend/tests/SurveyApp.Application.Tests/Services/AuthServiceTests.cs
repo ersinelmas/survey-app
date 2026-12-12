@@ -41,12 +41,16 @@ public class AuthServiceTests
         _userRepository.Setup(r => r.GetByEmailAsync("new@user.com")).ReturnsAsync((User?)null);
         _passwordHasher.Setup(p => p.Hash("Password1!")).Returns("hashed");
 
-        var result = await _sut.RegisterAsync(new RegisterRequest { Email = "  New@User.com ", Password = "Password1!" });
+        var result = await _sut.RegisterAsync(new RegisterRequest { Email = "  New@User.com ", Password = "Password1!", AcceptLegalTerms = true });
 
         Assert.Equal("new@user.com", result.Email);
         Assert.Equal("fake-access-token", result.Token);
         Assert.NotEmpty(result.RefreshToken);
-        _userRepository.Verify(r => r.AddAsync(It.Is<User>(u => u.Email == "new@user.com" && !u.IsAdmin)), Times.Once);
+        _userRepository.Verify(r => r.AddAsync(It.Is<User>(u =>
+            u.Email == "new@user.com" &&
+            !u.IsAdmin &&
+            u.LegalAcceptedAt != null &&
+            u.LegalAcceptedVersion == AuthService.CurrentLegalVersion)), Times.Once);
         _refreshTokenRepository.Verify(
             r => r.AddAsync(It.Is<RefreshToken>(rt => rt.Token == AuthService.HashToken(result.RefreshToken))),
             Times.Once);
@@ -58,7 +62,7 @@ public class AuthServiceTests
         _userRepository.Setup(r => r.GetByEmailAsync("taken@user.com")).ReturnsAsync(new User { Email = "taken@user.com" });
 
         await Assert.ThrowsAsync<ConflictException>(() =>
-            _sut.RegisterAsync(new RegisterRequest { Email = "TAKEN@user.com", Password = "Password1!" }));
+            _sut.RegisterAsync(new RegisterRequest { Email = "TAKEN@user.com", Password = "Password1!", AcceptLegalTerms = true }));
 
         _userRepository.Verify(r => r.AddAsync(It.IsAny<User>()), Times.Never);
     }
@@ -288,5 +292,32 @@ public class AuthServiceTests
         await _sut.LogoutAsync("missing-token");
 
         _refreshTokenRepository.Verify(r => r.TryRevokeAsync(It.IsAny<Guid>(), It.IsAny<DateTime>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WhenLegalTermsNotAccepted_ThrowsBadRequestException()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.RegisterAsync(new RegisterRequest { Email = "new@user.com", Password = "Password1!", AcceptLegalTerms = false }));
+
+        _userRepository.Verify(r => r.AddAsync(It.IsAny<User>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WhenRegistrationDisabled_ThrowsForbiddenAccessException()
+    {
+        var disabledSut = new AuthService(
+            _userRepository.Object,
+            _refreshTokenRepository.Object,
+            _passwordHasher.Object,
+            _jwtTokenGenerator.Object,
+            _unitOfWork.Object,
+            refreshTokenExpiryDays: 7,
+            registrationEnabled: false);
+
+        await Assert.ThrowsAsync<ForbiddenAccessException>(() =>
+            disabledSut.RegisterAsync(new RegisterRequest { Email = "new@user.com", Password = "Password1!", AcceptLegalTerms = true }));
+
+        _userRepository.Verify(r => r.AddAsync(It.IsAny<User>()), Times.Never);
     }
 }
