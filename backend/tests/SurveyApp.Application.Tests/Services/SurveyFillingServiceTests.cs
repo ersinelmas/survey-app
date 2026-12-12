@@ -373,4 +373,131 @@ public class SurveyFillingServiceTests
             responses => responses.Single().UserId == null && responses.Single().RespondentToken == "token-123")), Times.Once);
         _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task GetSurveyToFillAsync_MapsIsRequiredFlagCorrectly()
+    {
+        var survey = CreateActiveSurvey();
+        var requiredQ = new Question { Id = Guid.NewGuid(), Text = "Zorunlu", Type = QuestionType.FreeText };
+        var optionalQ = new Question { Id = Guid.NewGuid(), Text = "Opsiyonel", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = requiredQ.Id, Question = requiredQ, Order = 1, IsRequired = true },
+            new() { SurveyId = survey.Id, QuestionId = optionalQ.Id, Question = optionalQ, Order = 2, IsRequired = false },
+        };
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        var result = await _sut.GetSurveyToFillAsync(assignment.UserId, survey.Id);
+
+        Assert.True(result.Questions[0].IsRequired);
+        Assert.False(result.Questions[1].IsRequired);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_WhenOptionalQuestionOmittedAndRequiredAnswered_Succeeds()
+    {
+        var survey = CreateActiveSurvey();
+        var optId = Guid.NewGuid();
+        var requiredQ = CreateQuestionWithOptions(QuestionType.SingleChoice, optId);
+        var optionalQ = new Question { Id = Guid.NewGuid(), Text = "Ek yorum", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = requiredQ.Id, Question = requiredQ, Order = 1, IsRequired = true },
+            new() { SurveyId = survey.Id, QuestionId = optionalQ.Id, Question = optionalQ, Order = 2, IsRequired = false },
+        };
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        List<SurveyResponse>? savedResponses = null;
+        _responseRepository.Setup(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()))
+            .Callback<IEnumerable<SurveyResponse>>(r => savedResponses = r.ToList())
+            .Returns(Task.CompletedTask);
+
+        var request = new SubmitSurveyRequest
+        {
+            Answers = new List<SubmitAnswerDto>
+            {
+                new() { QuestionId = requiredQ.Id, SelectedOptionIds = new List<Guid> { optId } },
+            },
+        };
+
+        await _sut.SubmitAsync(assignment.UserId, survey.Id, request);
+
+        Assert.NotNull(savedResponses);
+        Assert.Single(savedResponses!);
+        Assert.Equal(requiredQ.Id, savedResponses![0].QuestionId);
+        Assert.True(assignment.IsCompleted);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_WhenRequiredQuestionOmitted_ThrowsBadRequestException()
+    {
+        var survey = CreateActiveSurvey();
+        var requiredQ = new Question { Id = Guid.NewGuid(), Text = "Zorunlu", Type = QuestionType.FreeText };
+        var optionalQ = new Question { Id = Guid.NewGuid(), Text = "Opsiyonel", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = requiredQ.Id, Question = requiredQ, Order = 1, IsRequired = true },
+            new() { SurveyId = survey.Id, QuestionId = optionalQ.Id, Question = optionalQ, Order = 2, IsRequired = false },
+        };
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        var request = new SubmitSurveyRequest
+        {
+            Answers = new List<SubmitAnswerDto>
+            {
+                new() { QuestionId = optionalQ.Id, TextValue = "Sadece opsiyonel" },
+            },
+        };
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(assignment.UserId, survey.Id, request));
+        _responseRepository.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<SurveyResponse>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_WhenAllQuestionsOptionalAndNoAnswersProvided_ThrowsBadRequestException()
+    {
+        var survey = CreateActiveSurvey();
+        var optionalQ = new Question { Id = Guid.NewGuid(), Text = "Opsiyonel", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = optionalQ.Id, Question = optionalQ, Order = 1, IsRequired = false },
+        };
+        var assignment = CreateAssignment(survey, Guid.NewGuid());
+        _assignmentRepository.Setup(r => r.GetByUserAndSurveyAsync(assignment.UserId, survey.Id)).ReturnsAsync(assignment);
+
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.SubmitAsync(assignment.UserId, survey.Id, new SubmitSurveyRequest()));
+    }
+
+    [Fact]
+    public async Task SubmitPublicAsync_WhenOptionalFreeTextOmitted_Succeeds()
+    {
+        var survey = CreateActiveSurvey(isPublic: true);
+        var optId = Guid.NewGuid();
+        var requiredQ = CreateQuestionWithOptions(QuestionType.SingleChoice, optId);
+        var optionalFreeQ = new Question { Id = Guid.NewGuid(), Text = "Ek öneri", Type = QuestionType.FreeText };
+        survey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { SurveyId = survey.Id, QuestionId = requiredQ.Id, Question = requiredQ, Order = 1, IsRequired = true },
+            new() { SurveyId = survey.Id, QuestionId = optionalFreeQ.Id, Question = optionalFreeQ, Order = 2, IsRequired = false },
+        };
+        _surveyRepository.Setup(r => r.GetByIdForFillingAsync(survey.Id)).ReturnsAsync(survey);
+
+        var request = new SubmitPublicSurveyRequest
+        {
+            Answers = new List<SubmitAnswerDto>
+            {
+                new() { QuestionId = requiredQ.Id, SelectedOptionIds = new List<Guid> { optId } },
+            },
+            RespondentToken = "token-opt",
+        };
+
+        await _sut.SubmitPublicAsync(survey.Id, currentUserId: null, request);
+
+        _responseRepository.Verify(r => r.AddRangeAsync(It.Is<IEnumerable<SurveyResponse>>(
+            responses => responses.Single().QuestionId == requiredQ.Id)), Times.Once);
+    }
 }

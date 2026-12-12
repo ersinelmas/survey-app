@@ -4,11 +4,23 @@ import { fontFamilyMono } from '../theme';
 interface SurveyProgressBarProps {
     answeredCount: number;
     totalCount: number;
+    requiredAnsweredCount?: number;
+    requiredTotalCount?: number;
     stickyTop?: number;
 }
 
-function SurveyProgressBar({ answeredCount, totalCount, stickyTop = 76 }: SurveyProgressBarProps) {
+function SurveyProgressBar({
+    answeredCount,
+    totalCount,
+    requiredAnsweredCount,
+    requiredTotalCount,
+    stickyTop = 76,
+}: SurveyProgressBarProps) {
     const percent = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+    const showRequiredSummary =
+        requiredTotalCount !== undefined &&
+        requiredAnsweredCount !== undefined &&
+        requiredTotalCount < totalCount;
 
     return (
         <Paper
@@ -21,10 +33,17 @@ function SurveyProgressBar({ answeredCount, totalCount, stickyTop = 76 }: Survey
                 borderRadius: 2,
             }}
         >
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                    {answeredCount} / {totalCount} soru cevaplandı
-                </Typography>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.25, flexWrap: 'wrap' }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        {answeredCount} / {totalCount} soru cevaplandı
+                    </Typography>
+                    {showRequiredSummary && (
+                        <Typography variant="caption" color="text.secondary" sx={{ fontFamily: fontFamilyMono }}>
+                            ({requiredAnsweredCount} / {requiredTotalCount} zorunlu)
+                        </Typography>
+                    )}
+                </Box>
                 <Typography
                     variant="body2"
                     sx={{

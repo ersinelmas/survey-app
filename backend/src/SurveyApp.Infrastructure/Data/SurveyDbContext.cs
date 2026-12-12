@@ -76,6 +76,7 @@ public class SurveyDbContext : DbContext
         modelBuilder.Entity<SurveyQuestion>(entity =>
         {
             entity.HasIndex(sq => new { sq.SurveyId, sq.QuestionId }).IsUnique();
+            entity.Property(sq => sq.IsRequired).HasDefaultValue(true);
         });
 
         modelBuilder.Entity<SurveyAssignment>(entity =>

@@ -18,12 +18,25 @@ public class UpdateSurveyRequestValidator : AbstractValidator<UpdateSurveyReques
             .GreaterThanOrEqualTo(x => x.StartDate)
             .WithMessage("Bitiş tarihi, başlangıç tarihinden önce olamaz.");
 
-        RuleFor(x => x.QuestionIds)
-            .NotNull().WithMessage("Soru listesi boş olamaz.")
-            .NotEmpty().WithMessage("En az bir soru seçilmelidir.")
-            .Must(ids => ids is null || ids.Count <= 100).WithMessage("Bir ankette en fazla 100 soru olabilir.")
-            .Must(ids => ids is null || ids.Distinct().Count() == ids.Count)
-            .WithMessage("Aynı soru ankete birden fazla kez eklenemez.");
+        When(x => x.Questions is { Count: > 0 }, () =>
+        {
+            RuleFor(x => x.Questions!)
+                .Must(qs => qs.Count <= 100).WithMessage("Bir ankette en fazla 100 soru olabilir.")
+                .Must(qs => qs.All(q => q is not null && q.QuestionId != Guid.Empty))
+                .WithMessage("Soru ID boş olamaz.")
+                .Must(qs => qs.Where(q => q is not null).Select(q => q.QuestionId).Distinct().Count() == qs.Count)
+                .WithMessage("Aynı soru ankete birden fazla kez eklenemez.");
+        });
+
+        When(x => x.Questions is null || x.Questions.Count == 0, () =>
+        {
+            RuleFor(x => x.QuestionIds)
+                .NotNull().WithMessage("Soru listesi boş olamaz.")
+                .NotEmpty().WithMessage("En az bir soru seçilmelidir.")
+                .Must(ids => ids is null || ids.Count <= 100).WithMessage("Bir ankette en fazla 100 soru olabilir.")
+                .Must(ids => ids is null || ids.Distinct().Count() == ids.Count)
+                .WithMessage("Aynı soru ankete birden fazla kez eklenemez.");
+        });
 
         RuleFor(x => x.AssignedUserIds)
             .Must(ids => ids is null || ids.Count <= 1000).WithMessage("Bir ankete en fazla 1000 kullanıcı atanabilir.")

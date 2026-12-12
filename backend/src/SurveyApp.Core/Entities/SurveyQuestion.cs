@@ -11,4 +11,6 @@ public class SurveyQuestion
     public Question Question { get; set; } = null!;
 
     public int Order { get; set; }
+
+    public bool IsRequired { get; set; } = true;
 }

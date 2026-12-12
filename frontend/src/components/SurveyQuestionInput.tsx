@@ -1,5 +1,5 @@
 import {
-    alpha, Box, Checkbox, Chip, FormControl, FormControlLabel, FormGroup, FormLabel, Paper,
+    alpha, Box, Button, Checkbox, Chip, FormControl, FormControlLabel, FormGroup, FormLabel, Paper,
     Radio, RadioGroup, TextField, Typography, useTheme,
 } from '@mui/material';
 import { CheckCircleOutlined, ErrorOutlined } from '@mui/icons-material';
@@ -17,6 +17,7 @@ interface SurveyQuestionInputProps {
     onSingleChoiceChange: (questionId: string, optionId: string) => void;
     onMultipleChoiceChange: (questionId: string, optionId: string, checked: boolean) => void;
     onTextChange: (questionId: string, text: string) => void;
+    onClearAnswer?: (questionId: string) => void;
 }
 
 const QUESTION_TYPE_HINTS: Record<QuestionType, string> = {
@@ -34,6 +35,7 @@ function SurveyQuestionInput({
     onSingleChoiceChange,
     onMultipleChoiceChange,
     onTextChange,
+    onClearAnswer,
 }: SurveyQuestionInputProps) {
     const theme = useTheme();
     const labelId = `question-label-${question.questionId}`;
@@ -113,6 +115,17 @@ function SurveyQuestionInput({
                         variant="outlined"
                         sx={{ height: 22, fontSize: '0.7rem' }}
                     />
+                    <Chip
+                        label={question.isRequired ? 'Zorunlu' : 'Opsiyonel'}
+                        size="small"
+                        variant="outlined"
+                        color={question.isRequired ? 'primary' : 'default'}
+                        sx={{
+                            height: 22,
+                            fontSize: '0.7rem',
+                            color: question.isRequired ? 'primary.main' : 'text.secondary',
+                        }}
+                    />
                 </Box>
                 {answered && (
                     <CheckCircleOutlined
@@ -138,25 +151,34 @@ function SurveyQuestionInput({
                 </FormLabel>
 
                 {question.type === 'SingleChoice' && (
-                    <RadioGroup
-                        aria-labelledby={labelId}
-                        aria-describedby={missing ? errorId : undefined}
-                        value={answer?.optionIds[0] ?? ''}
-                        onChange={(e) => onSingleChoiceChange(question.questionId, e.target.value)}
-                    >
-                        {question.options.map((option) => {
-                            const selected = answer?.optionIds[0] === option.optionId;
-                            return (
-                                <FormControlLabel
-                                    key={option.optionId}
-                                    value={option.optionId}
-                                    control={<Radio color="secondary" size="small" sx={{ mr: 0.5 }} />}
-                                    label={option.text}
-                                    sx={getOptionCardSx(selected)}
-                                />
-                            );
-                        })}
-                    </RadioGroup>
+                    <>
+                        <RadioGroup
+                            aria-labelledby={labelId}
+                            aria-describedby={missing ? errorId : undefined}
+                            value={answer?.optionIds[0] ?? ''}
+                            onChange={(e) => onSingleChoiceChange(question.questionId, e.target.value)}
+                        >
+                            {question.options.map((option) => {
+                                const selected = answer?.optionIds[0] === option.optionId;
+                                return (
+                                    <FormControlLabel
+                                        key={option.optionId}
+                                        value={option.optionId}
+                                        control={<Radio color="secondary" size="small" sx={{ mr: 0.5 }} />}
+                                        label={option.text}
+                                        sx={getOptionCardSx(selected)}
+                                    />
+                                );
+                            })}
+                        </RadioGroup>
+                        {!question.isRequired && (answer?.optionIds.length ?? 0) > 0 && onClearAnswer && (
+                            <Box sx={{ mt: 1, display: 'flex', justifyContent: 'flex-end' }}>
+                                <Button size="small" variant="text" onClick={() => onClearAnswer(question.questionId)}>
+                                    Seçimi temizle
+                                </Button>
+                            </Box>
+                        )}
+                    </>
                 )}
 
                 {question.type === 'MultipleChoice' && (

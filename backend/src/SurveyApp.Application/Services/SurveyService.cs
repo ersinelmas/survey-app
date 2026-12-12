@@ -67,7 +67,7 @@ public class SurveyService
             OwnerId = currentUserId
         };
 
-        await AttachQuestionsAsync(survey, request.QuestionIds, currentUserId);
+        await AttachQuestionsAsync(survey, ResolveQuestionInputs(request.Questions, request.QuestionIds), currentUserId);
         await AttachAssignmentsAsync(survey, request.AssignedUserIds, new Dictionary<Guid, DateTime>());
 
         await _surveyRepository.AddAsync(survey);
@@ -94,7 +94,7 @@ public class SurveyService
         survey.RequireLoginForPublicResponses = request.RequireLoginForPublicResponses;
 
         _surveyRepository.RemoveSurveyQuestions(survey.SurveyQuestions.ToList());
-        await AttachQuestionsAsync(survey, request.QuestionIds, survey.OwnerId ?? currentUserId);
+        await AttachQuestionsAsync(survey, ResolveQuestionInputs(request.Questions, request.QuestionIds), survey.OwnerId ?? currentUserId);
 
         var existingUserIds = survey.Assignments.Select(a => a.UserId).ToHashSet();
         var newUserIds = request.AssignedUserIds.ToHashSet();
@@ -127,17 +127,30 @@ public class SurveyService
         await _surveyRepository.SaveChangesAsync();
     }
 
-    private async Task AttachQuestionsAsync(Survey survey, List<Guid> questionIds, Guid targetOwnerId)
+    private static List<(Guid QuestionId, bool IsRequired)> ResolveQuestionInputs(
+        List<SurveyQuestionInputDto>? questions,
+        List<Guid> questionIds)
     {
-        if (questionIds.Count == 0)
+        if (questions is { Count: > 0 })
+            return questions.Select(q => (q.QuestionId, q.IsRequired)).ToList();
+
+        return questionIds.Select(id => (id, true)).ToList();
+    }
+
+    private async Task AttachQuestionsAsync(
+        Survey survey,
+        List<(Guid QuestionId, bool IsRequired)> questionInputs,
+        Guid targetOwnerId)
+    {
+        if (questionInputs.Count == 0)
             return;
 
-        var questions = await _questionRepository.GetByIdsAsync(questionIds.Distinct());
+        var questions = await _questionRepository.GetByIdsAsync(questionInputs.Select(q => q.QuestionId).Distinct());
         var questionsById = questions.ToDictionary(q => q.Id);
 
-        for (int i = 0; i < questionIds.Count; i++)
+        for (int i = 0; i < questionInputs.Count; i++)
         {
-            var questionId = questionIds[i];
+            var (questionId, isRequired) = questionInputs[i];
             if (!questionsById.TryGetValue(questionId, out var question)
                 || !(question.OwnerId is null || question.OwnerId == targetOwnerId))
             {
@@ -149,7 +162,8 @@ public class SurveyService
                 Id = Guid.NewGuid(),
                 SurveyId = survey.Id,
                 QuestionId = question.Id,
-                Order = i + 1
+                Order = i + 1,
+                IsRequired = isRequired
             };
             _surveyRepository.AddSurveyQuestion(surveyQuestion);
         }
@@ -296,7 +310,8 @@ public class SurveyService
                 {
                     QuestionId = sq.QuestionId,
                     QuestionText = sq.Question.Text,
-                    Order = sq.Order
+                    Order = sq.Order,
+                    IsRequired = sq.IsRequired
                 }).ToList(),
             AssignedUsers = survey.Assignments
                 .Select(a => new SurveyAssignedUserDto

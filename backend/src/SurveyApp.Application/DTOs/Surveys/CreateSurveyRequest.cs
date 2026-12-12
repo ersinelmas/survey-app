@@ -10,5 +10,6 @@ public class CreateSurveyRequest
     public bool IsPublic { get; set; }
     public bool RequireLoginForPublicResponses { get; set; }
     public List<Guid> QuestionIds { get; set; } = new(); // sırayla, index = Order
+    public List<SurveyQuestionInputDto>? Questions { get; set; }
     public List<Guid> AssignedUserIds { get; set; } = new();
 }

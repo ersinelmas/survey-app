@@ -281,4 +281,55 @@ public class SurveyServiceTests
         Assert.Single(result.Items);
         Assert.Equal(3, result.TotalCount);
     }
+
+    [Fact]
+    public async Task CreateAndUpdateAsync_PreservesIsRequiredFlagsFromQuestionsInput()
+    {
+        SetUpAddAsyncCapture();
+        var requiredQ = new Question { Id = Guid.NewGuid(), Text = "Zorunlu Soru", OwnerId = _ownerId };
+        var optionalQ = new Question { Id = Guid.NewGuid(), Text = "Opsiyonel Soru", OwnerId = _ownerId };
+        _questionRepository.Setup(r => r.GetByIdsAsync(It.IsAny<IEnumerable<Guid>>()))
+            .ReturnsAsync(new List<Question> { requiredQ, optionalQ });
+
+        var createRequest = new CreateSurveyRequest
+        {
+            Title = "Karma Anket",
+            Questions = new List<SurveyQuestionInputDto>
+            {
+                new() { QuestionId = requiredQ.Id, IsRequired = true },
+                new() { QuestionId = optionalQ.Id, IsRequired = false },
+            },
+        };
+
+        var created = await _sut.CreateAsync(createRequest, _ownerId);
+
+        Assert.Equal("Karma Anket", created.Title);
+        _surveyRepository.Verify(r => r.AddSurveyQuestion(It.Is<SurveyQuestion>(
+            sq => sq.QuestionId == requiredQ.Id && sq.Order == 1 && sq.IsRequired)), Times.Once);
+        _surveyRepository.Verify(r => r.AddSurveyQuestion(It.Is<SurveyQuestion>(
+            sq => sq.QuestionId == optionalQ.Id && sq.Order == 2 && !sq.IsRequired)), Times.Once);
+
+        var existingSurvey = CreateSurvey(_ownerId);
+        existingSurvey.SurveyQuestions = new List<SurveyQuestion>
+        {
+            new() { Id = Guid.NewGuid(), SurveyId = existingSurvey.Id, QuestionId = requiredQ.Id, Question = requiredQ, Order = 1, IsRequired = true },
+        };
+        _surveyRepository.Setup(r => r.GetByIdAsync(existingSurvey.Id)).ReturnsAsync(existingSurvey);
+
+        var updateRequest = new UpdateSurveyRequest
+        {
+            Title = "Karma Anket",
+            StartDate = existingSurvey.StartDate,
+            EndDate = existingSurvey.EndDate,
+            Questions = new List<SurveyQuestionInputDto>
+            {
+                new() { QuestionId = requiredQ.Id, IsRequired = false },
+            },
+        };
+
+        await _sut.UpdateAsync(existingSurvey.Id, updateRequest, _ownerId, isAdmin: false);
+
+        _surveyRepository.Verify(r => r.AddSurveyQuestion(It.Is<SurveyQuestion>(
+            sq => sq.SurveyId == existingSurvey.Id && sq.QuestionId == requiredQ.Id && !sq.IsRequired)), Times.Once);
+    }
 }

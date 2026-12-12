@@ -82,8 +82,10 @@ public class SurveyFillingService
             throw new ConflictException("Bu anketi zaten doldurdunuz.");
         }
 
-        var questionsById = assignment.Survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId, sq => sq.Question);
-        ValidateAnswers(questionsById, request.Answers);
+        var surveyQuestionsById = assignment.Survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId);
+        ValidateAnswers(surveyQuestionsById, request.Answers);
+
+        var questionsById = surveyQuestionsById.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Question);
 
         var submissionId = Guid.NewGuid();
         var responses = BuildResponses(questionsById, request.Answers, r =>
@@ -159,8 +161,10 @@ public class SurveyFillingService
         if (alreadyResponded)
             throw new ConflictException("Bu anketi zaten yanıtladınız.");
 
-        var questionsById = survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId, sq => sq.Question);
-        ValidateAnswers(questionsById, request.Answers);
+        var surveyQuestionsById = survey.SurveyQuestions.ToDictionary(sq => sq.QuestionId);
+        ValidateAnswers(surveyQuestionsById, request.Answers);
+
+        var questionsById = surveyQuestionsById.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Question);
 
         var submissionId = Guid.NewGuid();
         var responses = BuildResponses(questionsById, request.Answers, r =>
@@ -196,22 +200,25 @@ public class SurveyFillingService
             throw new ConflictException("Bu anket şu anda aktif değil.");
     }
 
-    private static void ValidateAnswers(IReadOnlyDictionary<Guid, Question> questionsById, List<SubmitAnswerDto> answers)
+    private static void ValidateAnswers(IReadOnlyDictionary<Guid, SurveyQuestion> surveyQuestionsById, List<SubmitAnswerDto> answers)
     {
+        if (answers.Count == 0)
+            throw new BadRequestException("En az bir soru cevaplanmalıdır.");
+
         if (answers.Select(a => a.QuestionId).Distinct().Count() != answers.Count)
             throw new BadRequestException("Aynı soru için birden fazla cevap gönderilemez.");
 
+        if (!answers.All(a => surveyQuestionsById.ContainsKey(a.QuestionId)))
+            throw new BadRequestException("Gönderilen cevaplardan biri bu ankete ait değil.");
+
         var answersByQuestionId = answers.ToDictionary(a => a.QuestionId);
 
-        if (answers.Count != questionsById.Count
-            || !answers.All(a => questionsById.ContainsKey(a.QuestionId)))
-        {
-            throw new BadRequestException("Anketteki tüm sorular cevaplanmalıdır.");
-        }
+        if (surveyQuestionsById.Values.Any(sq => sq.IsRequired && !answersByQuestionId.ContainsKey(sq.QuestionId)))
+            throw new BadRequestException("Anketteki tüm zorunlu sorular cevaplanmalıdır.");
 
-        foreach (var (questionId, question) in questionsById)
+        foreach (var answer in answers)
         {
-            var answer = answersByQuestionId[questionId];
+            var question = surveyQuestionsById[answer.QuestionId].Question;
 
             switch (question.Type)
             {
@@ -303,6 +310,7 @@ public class SurveyFillingService
                 QuestionId = sq.Question.Id,
                 Text = sq.Question.Text,
                 Type = sq.Question.Type,
+                IsRequired = sq.IsRequired,
                 Options = sq.Question.AnswerTemplate?.Options
                     .OrderBy(o => o.Order)
                     .Select(o => new SurveyFillOptionDto

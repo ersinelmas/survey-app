@@ -76,20 +76,36 @@ function FillSurveyPage() {
         setAnswers((prev) => ({ ...prev, [questionId]: { optionIds: [], text } }));
     };
 
+    const handleClearAnswer = (questionId: string) => {
+        setAnswers((prev) => {
+            const next = { ...prev };
+            delete next[questionId];
+            return next;
+        });
+    };
+
     const answeredCount = survey
         ? survey.questions.filter((q) => isQuestionAnswered(q, answers[q.questionId])).length
         : 0;
+    const requiredQuestions = survey ? survey.questions.filter((q) => q.isRequired) : [];
+    const requiredAnsweredCount = requiredQuestions.filter((q) => isQuestionAnswered(q, answers[q.questionId])).length;
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!survey || !surveyId || submitting) return;
 
-        const missingQuestions = survey.questions.filter((q) => !isQuestionAnswered(q, answers[q.questionId]));
-        if (missingQuestions.length > 0) {
+        const missingRequired = survey.questions.filter((q) => q.isRequired && !isQuestionAnswered(q, answers[q.questionId]));
+        if (missingRequired.length > 0) {
             setAttemptedSubmit(true);
-            setError(`Lütfen eksik ${missingQuestions.length} soruyu cevaplayın.`);
-            const firstMissingEl = document.getElementById(`question-card-${missingQuestions[0].questionId}`);
+            setError(`Lütfen eksik ${missingRequired.length} zorunlu soruyu cevaplayın.`);
+            const firstMissingEl = document.getElementById(`question-card-${missingRequired[0].questionId}`);
             firstMissingEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+
+        const answeredQuestions = survey.questions.filter((q) => isQuestionAnswered(q, answers[q.questionId]));
+        if (answeredQuestions.length === 0) {
+            setError('Lütfen en az bir soruyu cevaplayın.');
             return;
         }
 
@@ -97,10 +113,7 @@ function FillSurveyPage() {
         setError('');
         try {
             await submitSurvey(surveyId, {
-                answers: survey.questions.map((q) => {
-                    const ans = answers[q.questionId] ?? { optionIds: [], text: '' };
-                    return toSubmitAnswer(q.questionId, q, ans);
-                }),
+                answers: answeredQuestions.map((q) => toSubmitAnswer(q.questionId, q, answers[q.questionId])),
             });
             showSuccess('Anket yanıtınız kaydedildi.');
             navigate('/my-surveys');
@@ -141,7 +154,12 @@ function FillSurveyPage() {
                     onBack={() => navigate('/my-surveys')}
                 />
 
-                <SurveyProgressBar answeredCount={answeredCount} totalCount={survey.questions.length} />
+                <SurveyProgressBar
+                    answeredCount={answeredCount}
+                    totalCount={survey.questions.length}
+                    requiredAnsweredCount={requiredAnsweredCount}
+                    requiredTotalCount={requiredQuestions.length}
+                />
 
                 {error && <Alert severity="error" sx={{ mb: 2.5 }}>{error}</Alert>}
 
@@ -152,11 +170,12 @@ function FillSurveyPage() {
                             question={question}
                             index={index}
                             totalQuestions={survey.questions.length}
-                            missing={attemptedSubmit && !isQuestionAnswered(question, answers[question.questionId])}
+                            missing={attemptedSubmit && question.isRequired && !isQuestionAnswered(question, answers[question.questionId])}
                             answer={answers[question.questionId]}
                             onSingleChoiceChange={handleSingleChoiceChange}
                             onMultipleChoiceChange={handleMultipleChoiceChange}
                             onTextChange={handleTextChange}
+                            onClearAnswer={handleClearAnswer}
                         />
                     ))}
 

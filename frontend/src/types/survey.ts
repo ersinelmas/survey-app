@@ -2,6 +2,12 @@ export interface SurveyQuestionItem {
     questionId: string;
     questionText: string;
     order: number;
+    isRequired: boolean;
+}
+
+export interface SurveyQuestionInput {
+    questionId: string;
+    isRequired: boolean;
 }
 
 export interface SurveyAssignedUser {
@@ -32,6 +38,7 @@ export interface CreateSurveyRequest {
     isPublic: boolean;
     requireLoginForPublicResponses: boolean;
     questionIds: string[];
+    questions: SurveyQuestionInput[];
     assignedUserIds: string[];
 }
 

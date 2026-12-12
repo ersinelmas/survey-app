@@ -10,5 +10,6 @@ public class UpdateSurveyRequest
     public bool IsPublic { get; set; }
     public bool RequireLoginForPublicResponses { get; set; }
     public List<Guid> QuestionIds { get; set; } = new();
+    public List<SurveyQuestionInputDto>? Questions { get; set; }
     public List<Guid> AssignedUserIds { get; set; } = new();
 }

@@ -33,6 +33,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 interface QuestionOptionItem {
     id: string;
     text: string;
+    isRequired: boolean;
 }
 
 type SurveyFilter = 'all' | 'active' | 'inactive' | 'public';
@@ -201,8 +202,8 @@ function SurveysPage() {
                 .map((q) => {
                     const full = questions.find((item) => item.id === q.questionId);
                     return full
-                        ? { id: full.id, text: full.text }
-                        : { id: q.questionId, text: q.questionText };
+                        ? { id: full.id, text: full.text, isRequired: q.isRequired }
+                        : { id: q.questionId, text: q.questionText, isRequired: q.isRequired };
                 })
         );
         setSelectedUsers(survey.assignedUsers.map((u) => ({ id: u.userId, email: u.email })));
@@ -219,6 +220,12 @@ function SurveysPage() {
         const [item] = copy.splice(index, 1);
         copy.splice(target, 0, item);
         setSelectedQuestions(copy);
+    };
+
+    const toggleQuestionRequired = (questionId: string) => {
+        setSelectedQuestions((prev) =>
+            prev.map((q) => (q.id === questionId ? { ...q, isRequired: !q.isRequired } : q))
+        );
     };
 
     const removeSelectedQuestion = (questionId: string) => {
@@ -251,6 +258,7 @@ function SurveysPage() {
                     isPublic,
                     requireLoginForPublicResponses: isPublic && requireLoginForPublicResponses,
                     questionIds: selectedQuestions.map((q) => q.id),
+                    questions: selectedQuestions.map((q) => ({ questionId: q.id, isRequired: q.isRequired })),
                     assignedUserIds: selectedUsers.map((u) => u.id),
                 };
                 if (editingId) {
@@ -341,7 +349,9 @@ function SurveysPage() {
         );
     };
 
-    const questionOptions: QuestionOptionItem[] = questions.map((q) => ({ id: q.id, text: q.text }));
+    const questionOptions: QuestionOptionItem[] = questions.map((q) => ({ id: q.id, text: q.text, isRequired: true }));
+    const requiredQuestionsCount = selectedQuestions.filter((q) => q.isRequired).length;
+    const optionalQuestionsCount = selectedQuestions.length - requiredQuestionsCount;
     const hasActiveFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
 
     return (
@@ -635,7 +645,15 @@ function SurveysPage() {
                         getOptionLabel={(q) => q.text}
                         isOptionEqualToValue={(option, value) => option.id === value.id}
                         value={selectedQuestions}
-                        onChange={(_, newValue) => setSelectedQuestions(newValue)}
+                        onChange={(_, newValue) => {
+                            const existingMap = new Map(selectedQuestions.map((q) => [q.id, q.isRequired]));
+                            setSelectedQuestions(
+                                newValue.map((item) => ({
+                                    ...item,
+                                    isRequired: existingMap.get(item.id) ?? item.isRequired ?? true,
+                                }))
+                            );
+                        }}
                         renderInput={(params) => (
                             <TextField {...params} label="Sorular" margin="normal" placeholder="Listeden soru seçin..." />
                         )}
@@ -644,7 +662,7 @@ function SurveysPage() {
                     {selectedQuestions.length > 0 && (
                         <Paper variant="outlined" sx={{ p: 1.5, mt: 1, mb: 1.5, borderRadius: 2 }}>
                             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1, fontWeight: 600 }}>
-                                Seçili Soru Sırası ({selectedQuestions.length})
+                                Seçili Soru Sırası ({selectedQuestions.length} · {requiredQuestionsCount} zorunlu, {optionalQuestionsCount} opsiyonel)
                             </Typography>
                             <Stack spacing={0.75}>
                                 {selectedQuestions.map((question, idx) => (
@@ -674,6 +692,17 @@ function SurveysPage() {
                                         <Typography variant="body2" sx={{ flexGrow: 1, minWidth: 0 }} noWrap>
                                             {question.text}
                                         </Typography>
+                                        <Tooltip title="Zorunlu / Opsiyonel olarak değiştir">
+                                            <Chip
+                                                label={question.isRequired ? 'Zorunlu' : 'Opsiyonel'}
+                                                size="small"
+                                                clickable
+                                                color={question.isRequired ? 'secondary' : 'default'}
+                                                variant={question.isRequired ? 'filled' : 'outlined'}
+                                                onClick={() => toggleQuestionRequired(question.id)}
+                                                sx={{ flexShrink: 0 }}
+                                            />
+                                        </Tooltip>
                                         <Tooltip title="Yukarı taşı">
                                             <span>
                                                 <IconButton

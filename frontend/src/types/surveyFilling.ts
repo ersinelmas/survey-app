@@ -16,6 +16,7 @@ export interface SurveyFillQuestion {
     questionId: string;
     text: string;
     type: QuestionType;
+    isRequired: boolean;
     options: SurveyFillOption[];
 }
 

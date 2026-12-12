@@ -19,6 +19,7 @@ public class SurveyQuestionDto
     public Guid QuestionId { get; set; }
     public string QuestionText { get; set; } = string.Empty;
     public int Order { get; set; }
+    public bool IsRequired { get; set; }
 }
 
 public class SurveyAssignedUserDto

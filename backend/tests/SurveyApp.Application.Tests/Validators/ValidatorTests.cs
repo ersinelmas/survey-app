@@ -154,4 +154,51 @@ public class ValidatorTests
         });
         Assert.True(valid.IsValid);
     }
+
+    [Fact]
+    public void SurveyValidators_ValidateQuestionsInputListWithIsRequiredAndRejectDuplicates()
+    {
+        var createValidator = new CreateSurveyRequestValidator();
+        var updateValidator = new UpdateSurveyRequestValidator();
+        var q1 = Guid.NewGuid();
+        var q2 = Guid.NewGuid();
+
+        var validCreate = createValidator.Validate(new CreateSurveyRequest
+        {
+            Title = "Test",
+            StartDate = DateTime.UtcNow.Date,
+            EndDate = DateTime.UtcNow.Date.AddDays(1),
+            Questions = new List<SurveyQuestionInputDto>
+            {
+                new() { QuestionId = q1, IsRequired = true },
+                new() { QuestionId = q2, IsRequired = false },
+            }
+        });
+        Assert.True(validCreate.IsValid);
+
+        var duplicateCreate = createValidator.Validate(new CreateSurveyRequest
+        {
+            Title = "Test",
+            StartDate = DateTime.UtcNow.Date,
+            EndDate = DateTime.UtcNow.Date.AddDays(1),
+            Questions = new List<SurveyQuestionInputDto>
+            {
+                new() { QuestionId = q1, IsRequired = true },
+                new() { QuestionId = q1, IsRequired = false },
+            }
+        });
+        Assert.False(duplicateCreate.IsValid);
+
+        var emptyGuidUpdate = updateValidator.Validate(new UpdateSurveyRequest
+        {
+            Title = "Test",
+            StartDate = DateTime.UtcNow.Date,
+            EndDate = DateTime.UtcNow.Date.AddDays(1),
+            Questions = new List<SurveyQuestionInputDto>
+            {
+                new() { QuestionId = Guid.Empty, IsRequired = false },
+            }
+        });
+        Assert.False(emptyGuidUpdate.IsValid);
+    }
 }
